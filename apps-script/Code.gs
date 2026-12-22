@@ -11,6 +11,9 @@
 
 const SHEET_LANC = 'Lançamentos';
 const SHEET_CONFIG = 'Config';
+// Lançamentos é só do Nubank; os outros cartões ficam numa aba própria, fora do teto
+const SHEET_OUTROS = 'Outros cartões';
+const OUTROS_BANCOS = ['Riachuelo', 'Mercado Pago', 'Inter'];
 const FIRST_ROW = 2;
 const LAST_ROW = 500; // as formulas da aba Lançamentos vão até a linha 500
 
@@ -77,12 +80,27 @@ function adicionar_(item) {
     const row = FIRST_ROW + n;
     if (row > LAST_ROW) return { ok: false, error: 'planilha_cheia' };
     // apóstrofo: texto começando com = ou + não vira fórmula
-    const texto = /^[=+]/.test(desc) ? "'" + desc : desc;
+    const semFormula = t => (/^[=+]/.test(t) ? "'" + t : t);
+    const texto = semFormula(desc);
+    // nome digitado: se for alguém da Config (sem ligar para acento e maiúscula), usa a grafia de lá
+    const simples = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const digitado = String(item.responsavel || '').trim().slice(0, 30);
+    const pessoas = SpreadsheetApp.getActive().getSheetByName(SHEET_CONFIG).getRange('A10:A13').getValues().map(r => r[0]).filter(String);
+    const resp = digitado ? semFormula(pessoas.find(p => simples(p) === simples(digitado)) || digitado) : '';
+    if (OUTROS_BANCOS.indexOf(item.banco) >= 0) {
+      const ss = SpreadsheetApp.getActive();
+      let aba = ss.getSheetByName(SHEET_OUTROS);
+      if (!aba) {
+        aba = ss.insertSheet(SHEET_OUTROS, ss.getSheets().length);
+        aba.getRange(1, 1, 1, 5).setValues([['Data', 'Descrição', 'Valor (R$)', 'Cartão', 'Pessoa']]);
+      }
+      const nova = aba.getLastRow() + 1;
+      aba.getRange(nova, 1, 1, 5).setValues([[data, texto, valor, item.banco, resp]]);
+      return { ok: true, linha: nova };
+    }
     sh.getRange(row, 1, 1, 4).setValues([[data, texto, valor, 'Manual']]);
-    // pessoa escolhida no app substitui a fórmula da coluna G só nesta linha
-    const resp = String(item.responsavel || '');
-    const pessoas = SpreadsheetApp.getActive().getSheetByName(SHEET_CONFIG).getRange('A10:A13').getValues().map(r => r[0]);
-    if (resp && pessoas.indexOf(resp) >= 0) sh.getRange(row, 7).setValue(resp);
+    // pessoa digitada no app substitui a fórmula da coluna G só nesta linha
+    if (resp) sh.getRange(row, 7).setValue(resp);
     SpreadsheetApp.flush();
     // a compra já foi gravada: falha no e-mail não pode virar erro no app
     try { verificarTeto(); } catch (err) { console.error(err); }
@@ -126,7 +144,22 @@ function lerTudo_() {
       valorContado: Number(r[13]) || 0,
     });
   });
-  return { config: config, itens: itens, hoje: fmt(new Date(), 'yyyy-MM-dd') };
+  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), hoje: fmt(new Date(), 'yyyy-MM-dd') };
+}
+
+function lerOutros_(ss, fmt) {
+  const aba = ss.getSheetByName(SHEET_OUTROS);
+  if (!aba || aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, 5).getValues()
+    .filter(r => r[0] instanceof Date && r[1] !== '')
+    .map((r, i) => {
+      const p = String(r[1]).match(/(\d+)\/(\d+)\s*$/);
+      return {
+        linha: i + 2, data: fmt(r[0], 'yyyy-MM-dd'), descricao: r[1], valor: Number(r[2]) || 0, banco: r[3],
+        responsavel: r[4] || 'Eu', fatura: fmt(new Date(r[0].getFullYear(), r[0].getMonth() + 1, 1, 12), 'yyyy-MM'),
+        parcelaAtual: p ? Number(p[1]) : null, totalParcelas: p ? Number(p[2]) : null,
+      };
+    });
 }
 
 /* ---------- Meses antigos (abas MM/AAAA), somente leitura ---------- */
@@ -163,12 +196,12 @@ function lerAbaMes_(sh, mes) {
     if (r[6] === 'RECEBIMENTOS') emReceitas = true;
     else if (emReceitas && r[6] && num(v[i][8])) res.receitas.push({ nome: r[6], valor: num(v[i][8]), parcela: r[9] });
 
-    // despesas: colunas A (situação), B (nome), C (valor) e D (parcela)
+    // despesas: colunas A (situação), B (nome), C (valor), D (parcela) e E (banco)
     if (/^RECEBIMENTO TERCEIROS/.test(r[0])) fimDespesas = true;
     if (fimDespesas) return;
     if (/^DESPESAS/.test(r[0])) { grupo = /FIXAS/.test(r[0]) ? 'Fixas' : 'Variáveis'; noNubank = false; return; }
     if (r[0] === 'SITUAÇÃO' || r[0] === 'PAGO' || !r[1]) return;
-    const linha = { nome: r[1], valor: num(v[i][2]), parcela: r[3] };
+    const linha = { nome: r[1], valor: num(v[i][2]), parcela: r[3], banco: r[4] };
     if (r[0]) {
       noNubank = /^C\.\s*Nubank/i.test(r[1]);
       if (noNubank) res.nubankTotal = linha.valor;

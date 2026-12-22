@@ -9,7 +9,43 @@ button{cursor:pointer}
 h2{font-size:22px;font-weight:500;letter-spacing:-.01em}
 h3{font-size:14px;font-weight:600;margin:16px 2px 8px}
 .bola{flex:none;width:36px;height:36px;border-radius:50%;background:var(--cartao);display:grid;place-items:center;color:var(--marrom)}
+.botoes{display:flex;gap:8px}
+.bola{position:relative}
+.num{position:absolute;top:-2px;right:-2px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--alerta);color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:600}
 .card{background:var(--cartao);border-radius:18px;padding:14px;margin-bottom:10px}
+summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+summary strong{font-weight:600}
+details[open] summary{margin-bottom:8px}
+.sub{padding:6px 0;border-top:1px solid var(--cinza)}
+.banco summary{margin:0!important}
+.banco summary strong{margin-left:auto}
+.banco summary::after{content:'';flex:none;width:7px;height:7px;border:solid var(--marrom);border-width:0 1.7px 1.7px 0;transform:rotate(45deg);margin:0 3px 3px 4px}
+.banco[open] summary::after{transform:rotate(225deg);margin-bottom:-3px}
+.item-banco{padding-left:12px;font-size:13px}
+.cabeca{margin:-4px 0 2px}
+.funil{position:relative;flex:none;width:28px;height:28px;margin-right:-4px;border-radius:50%;display:grid;place-items:center;color:var(--suave)}
+.funil[aria-expanded=true]{background:var(--bege);color:var(--marrom)}
+.funil svg{width:14px;height:14px}
+.funil .num{min-width:15px;height:15px;font-size:10px;line-height:15px;padding:0 3px}
+.rodape{margin-bottom:-6px}
+.rodape+.filtros{margin:10px 0 0}
+.filtros{background:var(--fundo);border-radius:14px;padding:0 12px;margin:4px 0 8px;font-size:14px}
+.busca,.opcao summary{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:40px;margin:0!important}
+.opcao{border-top:1px solid var(--cinza)}
+.rotulo{flex:none;color:var(--suave)}
+.busca input{flex:1;min-width:0;font-size:14px;outline:0;text-align:right;padding:0}
+.busca input::placeholder{color:#b9ada3}
+.opcao .valor{margin-left:auto}
+.opcao summary::after{content:'';flex:none;width:6px;height:6px;border:solid var(--marrom);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 2px 3px 0}
+.opcao[open] summary::after{transform:rotate(225deg);margin-bottom:-2px}
+.opcao{position:relative}
+.opcao div{position:absolute;z-index:5;right:0;top:calc(100% - 4px);min-width:150px;padding:4px;background:var(--cartao);border-radius:12px;box-shadow:0 8px 22px #0000001f;display:flex;flex-direction:column}
+.opcao div button{text-align:left;padding:8px 12px;border-radius:9px;font-size:14px;white-space:nowrap}
+.opcao div button.on{background:var(--bege);color:var(--marrom);font-weight:600}
+.filtros .opcao:first-child{border-top:0}
+.busca+.opcao{border-top:1px solid var(--cinza)!important}
+.sub>span:last-child,.sub>strong{white-space:nowrap;font-weight:600}
 .linha{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .peq{font-size:12px;color:var(--suave)}
 .grande{font-size:30px;font-weight:500;letter-spacing:-.02em}
@@ -25,6 +61,7 @@ h3{font-size:14px;font-weight:600;margin:16px 2px 8px}
 .item em{flex:none;width:3px;border-radius:3px}
 .item div{flex:1;min-width:0}
 .item strong{font-weight:500;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item div.peq{overflow-wrap:anywhere}
 .item span{align-self:center;font-weight:600;white-space:nowrap}
 .meses{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;scrollbar-width:none}
 .meses button{flex:1 0 56px;padding:8px 0;border-radius:14px;color:var(--suave);font-size:11px}
@@ -50,7 +87,7 @@ h3{font-size:14px;font-weight:600;margin:16px 2px 8px}
 .aviso.erro{background:#f1ddd6;color:var(--alerta)}
 .vazio{text-align:center;color:var(--suave);padding:24px 0}
 .link{color:var(--marrom);text-decoration:underline;padding:10px;display:block;margin:6px auto 0}
-nav{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 14px);max-width:460px;margin:0 auto;padding:0 16px;display:flex;justify-content:space-between;align-items:center}
+nav{position:fixed;left:0;right:0;bottom:0;padding:10px max(16px,calc((100% - 460px)/2 + 16px)) calc(env(safe-area-inset-bottom) + 12px);background:var(--fundo);display:flex;justify-content:space-between;align-items:center}
 .pill{background:#fbf9f6f5;border-radius:30px;padding:5px;display:flex;gap:2px;box-shadow:0 6px 18px #00000017}
 .pill button{width:49px;height:44px;border-radius:24px;display:grid;place-items:center;color:var(--suave)}
 .pill .on{background:var(--bege);color:var(--marrom)}
