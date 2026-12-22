@@ -87,14 +87,13 @@ details[open] summary{margin-bottom:8px}
 .aviso.erro{background:#f1ddd6;color:var(--alerta)}
 .vazio{text-align:center;color:var(--suave);padding:24px 0}
 .link{color:var(--marrom);text-decoration:underline;padding:10px;display:block;margin:6px auto 0}
-nav{position:fixed;left:0;right:0;bottom:0;padding:2px max(16px,calc((100% - 460px)/2 + 16px)) calc(env(safe-area-inset-bottom) + 6px);background:var(--fundo);display:flex;justify-content:space-between;align-items:center}
-.pill{background:#fbf9f6f5;border-radius:30px;padding:3px;display:flex;gap:2px;box-shadow:0 6px 18px #00000017}
+nav{position:fixed;left:0;right:0;bottom:0;padding:6px max(16px,calc((100% - 460px)/2 + 16px)) calc(env(safe-area-inset-bottom) + 6px);background:var(--fundo);display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--cinza)}
+.pill{background:#fbf9f6f5;border-radius:30px;padding:3px;display:flex;gap:2px}
 .pill button{width:42px;height:34px;border-radius:24px;display:grid;place-items:center;color:var(--suave)}
 .pill .on{background:var(--bege);color:var(--marrom)}
 .mais svg{width:22px;height:22px}
-.mais{flex:none;width:42px;height:42px;border-radius:50%;background:var(--marrom);color:#fff;display:grid;place-items:center;box-shadow:0 6px 18px #8a6a5555}
+.mais{flex:none;width:42px;height:42px;border-radius:50%;background:var(--marrom);color:#fff;display:grid;place-items:center}
 svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-nav::before{content:'';position:absolute;left:0;right:0;bottom:100%;height:22px;background:linear-gradient(#f3efea00,var(--fundo));pointer-events:none}
 .acao{font-size:11.5px;line-height:16px;font-weight:600;color:var(--marrom);background:var(--bege);border-radius:20px;padding:3px 10px;white-space:nowrap}
 .botao-item{width:100%;text-align:left}
 .sobra>summary{margin:0!important;align-items:center}
@@ -106,8 +105,9 @@ nav::before{content:'';position:absolute;left:0;right:0;bottom:100%;height:22px;
 .sobra>.sub{font-size:14px}
 /* título e selo/botão sempre centralizados e com a mesma altura em todos os cards */
 .cabeca{align-items:center!important;min-height:28px}
-.cartao{position:relative;padding:12px 14px 12px 24px}
-.cartao::before{content:'';position:absolute;left:11px;top:12px;bottom:12px;width:3px;border-radius:3px;background:var(--marrom)}
+.cartao{padding:12px 14px 12px 24px}
+.cartao>summary{position:relative}
+.cartao>summary::before{content:'';position:absolute;left:-13px;top:0;bottom:0;width:3px;border-radius:3px;background:var(--cor,var(--marrom))}
 .cartao>summary strong{font-weight:500}
 .cartao>summary>strong{font-weight:600}
 .bloco>summary{margin:-4px 0 2px!important}
@@ -123,4 +123,4 @@ h2:has(.gotinha){display:flex;align-items:center;gap:14px}
 .vapor{opacity:0;animation:vapor 3.6s ease-in-out infinite}
 .vapor.v2{animation-delay:-1.8s}
 @keyframes vapor{0%{transform:translateY(3px);opacity:0}35%{opacity:.75}100%{transform:translate(1px,-6px);opacity:0}}
-@media (prefers-reduced-motion:reduce){.olhos,.vapor{animation:none}.vapor{opacity:.6}}
+html,body{overscroll-behavior:none}

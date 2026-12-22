@@ -17,6 +17,8 @@ const OUTROS_BANCOS = ['Riachuelo', 'Mercado Pago', 'Inter', 'Débito'];
 // saldo da conta e aplicações: digitados no app
 const SHEET_CONTA = 'Conta';
 const SHEET_APLIC = 'Aplicações';
+// palavra do nome da despesa -> categoria (editável direto na planilha)
+const SHEET_CAT = 'Categorias';
 const FIRST_ROW = 2;
 const LAST_ROW = 500; // as formulas da aba Lançamentos vão até a linha 500
 
@@ -99,6 +101,7 @@ function adicionar_(item) {
       const nova = aba.getLastRow() + 1;
       aba.getRange(nova, 1, 1, 5).setValues([[data, texto, valor, item.banco, resp]]);
       if (item.banco === 'Débito') descontarDoSaldo_(valor, item.data);
+      else try { verificarTeto(); } catch (err) { console.error(err); }
       return { ok: true, linha: nova };
     }
     sh.getRange(row, 1, 1, 4).setValues([[data, texto, valor, 'Manual']]);
@@ -184,6 +187,12 @@ function lerConta_(ss, fmt) {
   return r[0] === '' ? null : { saldo: Number(r[0]), em: fmt(r[1], 'yyyy-MM-dd') };
 }
 
+function lerCategorias_(ss) {
+  const aba = ss.getSheetByName(SHEET_CAT);
+  if (!aba || aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, 2).getValues().filter(r => r[0] !== '' && r[1] !== '').map(r => [String(r[0]), String(r[1])]);
+}
+
 function lerAplicacoes_(ss, fmt) {
   const aba = ss.getSheetByName(SHEET_APLIC);
   if (!aba || aba.getLastRow() < 2) return [];
@@ -226,7 +235,7 @@ function lerTudo_() {
       valorContado: Number(r[13]) || 0,
     });
   });
-  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), conta: lerConta_(ss, fmt), aplicacoes: lerAplicacoes_(ss, fmt), hoje: fmt(new Date(), 'yyyy-MM-dd') };
+  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), conta: lerConta_(ss, fmt), aplicacoes: lerAplicacoes_(ss, fmt), categorias: lerCategorias_(ss), hoje: fmt(new Date(), 'yyyy-MM-dd') };
 }
 
 function lerOutros_(ss, fmt) {
@@ -309,7 +318,9 @@ function faturaAberta_(hojeIso) {
 function verificarTeto() {
   const dados = lerTudo_();
   const fatura = faturaAberta_(dados.hoje);
-  const gasto = dados.itens.filter(i => i.fatura === fatura).reduce((s, i) => s + i.valorContado, 0);
+  // o teto vale para a soma de todos os cartões (débito não é fatura)
+  const gasto = dados.itens.filter(i => i.fatura === fatura).reduce((s, i) => s + i.valorContado, 0) +
+    dados.outros.filter(i => i.fatura === fatura && i.banco !== 'Débito').reduce((s, i) => s + i.valor, 0);
   const teto = dados.config.teto;
   if (!teto) return;
   const uso = gasto / teto;
@@ -325,11 +336,11 @@ function verificarTeto() {
   if (nivel <= ultimo) return;
 
   const titulos = ['', 'Atenção: ' + Math.round(dados.config.amarelo * 100) + '% do teto',
-                   'Quase no teto: ' + Math.round(dados.config.vermelho * 100) + '% do teto', 'Teto do cartão ultrapassado'];
+                   'Quase no teto: ' + Math.round(dados.config.vermelho * 100) + '% do teto', 'Teto dos cartões ultrapassado'];
   const brl = n => 'R$ ' + n.toFixed(2).replace('.', ',');
   MailApp.sendEmail({
     to: Session.getEffectiveUser().getEmail(),
-    subject: 'Cartão Nubank: ' + titulos[nivel],
+    subject: 'Cartões: ' + titulos[nivel],
     body: 'Fatura ' + fatura + '\nGasto: ' + brl(gasto) + '\nTeto: ' + brl(teto) +
           '\nUso do teto: ' + Math.round(uso * 100) + '%\nFalta: ' + brl(teto - gasto),
   });

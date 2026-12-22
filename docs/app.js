@@ -29,10 +29,10 @@ const ler = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e)
 
 let acesso = ler('acesso');
 let dados = ler('dados');
-const semFiltro = () => ({ banco: 'Todos', status: 'Todas', pessoa: 'Todas', busca: '', pbanco: 'Todos', ppessoa: 'Todas' });
+const semFiltro = () => ({ categoria: 'Todas', status: 'Todas', pessoa: 'Todas', busca: '', pbanco: 'Todos', ppessoa: 'Todas' });
 let filtro = semFiltro(), resultado = () => '', filtrosAbertos = false;
 // cada aba conta só os filtros dela
-const CHAVES = { despesas: ['banco', 'status', 'pessoa', 'busca'], parcelas: ['pbanco', 'ppessoa'] };
+const CHAVES = { despesas: ['categoria', 'status', 'pessoa', 'busca'], parcelas: ['pbanco', 'ppessoa'] };
 const botaoFunil = () => { const n = CHAVES[aba].filter(k => filtro[k] !== semFiltro()[k]).length; return `${svg('funil')}${n ? `<b class="num">${n}</b>` : ''}`; };
 const funil = () => `<button class="funil" data-funil aria-label="Filtrar" aria-expanded="${filtrosAbertos}">${botaoFunil()}</button>`;
 // lista própria: a do sistema não segue o visual do app
@@ -139,6 +139,27 @@ function contasParceladas() {
 /** Todas as despesas do mês pela aba da planilha; sem aba, só os cartões. */
 const despesasDe = f => { const h = abaDoMes(f); return h ? h.totalDespesas : faturasDe(f); };
 
+/** Compras feitas em qualquer cartão (e no débito) que caem no mês f. */
+function comprasDe(f) {
+  return daFatura(f).map(i => ({ banco: 'Nubank', categoria: i.categoria || 'Outros', valor: i.valorContado, pessoa: i.responsavel }))
+    .concat(outros().filter(i => i.fatura === f).concat(previstas(f, outros()))
+      .map(i => ({ banco: i.banco, categoria: categoriaDe(i.descricao), valor: i.valor, pessoa: i.responsavel })));
+}
+/** Todas as despesas do mês por categoria. O que a aba tem a mais no cartão, sem detalhe, fica em "Cartões". */
+function gastosPorCategoria(f) {
+  const h = abaDoMes(f), m = {}, soma_ = (c, v) => (m[c] = (m[c] || 0) + v);
+  const compras = comprasDe(f).filter(i => !h || i.banco !== 'Débito');
+  compras.forEach(i => soma_(i.categoria, i.valor));
+  (h ? h.despesas : []).forEach(d => {
+    const cartao = CARTOES.find(b => linhaDoCartao(d, b));
+    if (!cartao) return soma_(categoriaDe(d.nome), d.valor);
+    const resto = d.valor - soma(compras.filter(i => i.banco === cartao), i => i.valor);
+    if (resto > 0.01) soma_('Cartões', resto);
+  });
+  return Object.entries(m).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+}
+const gastosPorPessoa = f => Object.entries(comprasDe(f).reduce((m, i) => (m[i.pessoa || 'Eu'] = (m[i.pessoa || 'Eu'] || 0) + i.valor, m), {})).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+
 function resumoDoMes(f) {
   const h = abaDoMes(f);
   return bloco('resumo', `Resumo de ${nomeMes(f)}`, h
@@ -179,6 +200,19 @@ function proximosMeses() {
   return bloco('parcelas', 'Já comprometido com parcelas', meses.map(([m, v]) => `<div class="cat"><div class="linha"><span>${nomeMes(m)} ${m.slice(0, 4)}</span><span class="peq">${brl(v)}</span></div>${barra(v / max * 100)}</div>`).join(''));
 }
 
+/* ---------- Categorias das despesas ---------- */
+const COR_CATEGORIA = { Casa: '#8a6a55', Transporte: '#8b97a3', 'Alimentação': '#d9925f', 'Saúde': '#93a283', Estudos: '#a58fb0', 'Religião': '#c9a24d', 'Doações': '#c7988c', Reserva: '#6f9a9a', 'Cartões': '#b4634d', Outros: '#b4a596' };
+// o que for específico da Yu fica na aba Categorias da planilha, que vale antes desta lista
+const REGRAS = [['aluguel', 'Casa'], ['água', 'Casa'], ['luz', 'Casa'], ['internet', 'Casa'], ['claro', 'Casa'], ['seguro carro', 'Transporte'], ['seguro moto', 'Transporte'], ['carro', 'Transporte'], ['gasolina', 'Transporte'], ['óleo', 'Transporte'], ['uber', 'Transporte'], ['aliment', 'Alimentação'], ['mercado', 'Alimentação'], ['dentista', 'Saúde'], ['droga', 'Saúde'], ['farm', 'Saúde'], ['tecn', 'Estudos'], ['curso', 'Estudos'], ['reserva', 'Reserva']];
+const simples_ = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+function categoriaDe(nome) {
+  if (/^C\./i.test(nome)) return 'Cartões';
+  const n = simples_(nome);
+  const r = (dados.categorias || []).find(x => n.includes(simples_(x[0]))) || REGRAS.find(x => n.includes(simples_(x[0])));
+  return r ? r[1] : 'Outros';
+}
+const corDe = c => COR_CATEGORIA[c] || corCategoria(c);
+
 /* ---------- Pedaços de tela ---------- */
 const topo = (titulo, extra) => `<div class="topo"><h2>${titulo}</h2>${extra || ''}</div>`;
 const barra = (p, cor, marcas) => `<div class="barra"><i style="width:${Math.max(0, Math.min(100, p))}%;background:${cor || 'var(--marrom)'}"></i>${marcas ? marcas.map(m => `<b style="left:${m}%"></b>`).join('') : ''}</div>`;
@@ -186,7 +220,7 @@ const corCategoria = c => { let n = 0; for (const x of String(c)) n += x.charCod
 const linhaItem = i => `<div class="card item"><em style="background:${corCategoria(i.categoria)}"></em><div><strong>${esc(i.descricao)}</strong><div class="peq">${diaMes(i.data)} · ${esc(i.categoria)} · ${esc(i.responsavel)}${i.conferencia === 'Conferido' ? ' · conferida' : ''}</div></div><span>${brl(i.valor)}</span></div>`;
 // na planilha o cartão se chama "C. Nubank"; na tela, "Cartão Nubank"
 const nomeTela = n => String(n).replace(/^C\.\s*/i, 'Cartão ');
-const linhaSimples = (x, info) => `<div class="card item"><em style="background:var(--marrom)"></em><div><strong>${esc(nomeTela(x.nome))}</strong><div class="peq">${esc([info, x.parcela].filter(Boolean).join(' · '))}</div></div><span>${brl(x.valor)}</span></div>`;
+const linhaSimples = (x, info, cor) => `<div class="card item"><em style="background:${cor || 'var(--marrom)'}"></em><div><strong>${esc(nomeTela(x.nome))}</strong><div class="peq">${esc([info, x.parcela].filter(Boolean).join(' · '))}</div></div><span>${brl(x.valor)}</span></div>`;
 const lista = l => l.length ? [...l].sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).map(linhaItem).join('') : '<p class="vazio">Nenhuma compra aqui.</p>';
 const chips = (opcoes, atual, acao) => `<div class="chips">${opcoes.map(o => `<button type="button" class="${o === atual ? 'on' : ''}" data-${acao}="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
 const faturas = () => [...new Set([aberta(), ...dados.itens.map(i => i.fatura), ...(dados.historico || []).filter(h => h.nubankTotal && h.mes < aberta()).map(h => h.mes)].filter(Boolean))].sort();
@@ -202,12 +236,12 @@ function situacao(gasto) {
 
 /* ---------- Avisos (calculados no aparelho, sem IA) ---------- */
 function avisos() {
-  const f = aberta(), gasto = total(f), s = situacao(gasto), teto = dados.config.teto, hoje = hojeLocal(), r = [];
+  const f = aberta(), gasto = faturasDe(f), s = situacao(gasto), teto = dados.config.teto, hoje = hojeLocal(), r = [];
   const novo = (id, titulo, texto, alerta) => r.push({ id, titulo, texto, alerta });
   if (teto && s.uso >= dados.config.amarelo) {
     novo(`teto|${f}|${s.texto}`, s.texto, `A fatura de ${nomeMes(f)} está em ${brl(gasto)}, ${Math.round(s.uso * 100)}% do teto de ${brl(teto)}.`, true);
-  } else if (teto && projecao(f) > teto) {
-    novo(`previsao|${f}`, 'Ritmo acima do teto', `Nesse ritmo a fatura de ${nomeMes(f)} fecha em ${brl(projecao(f))}.`);
+  } else if (teto && projecao(f) + gasto - total(f) > teto) {
+    novo(`previsao|${f}`, 'Ritmo acima do teto', `Nesse ritmo a fatura de ${nomeMes(f)} fecha em ${brl(projecao(f) + gasto - total(f))}.`);
   }
   // a fatura fechada vence no dia 8 do próprio mês
   const atual = hoje.slice(0, 7);
@@ -240,17 +274,18 @@ function telaAvisos() {
 /* ---------- Telas ---------- */
 const TELAS = {
   inicio() {
-    const f = aberta(), gasto = total(f), s = situacao(gasto), c = dados.config;
-    const prox = deIdx(idx(f) + 1), pp = previstas(prox);
-    const jaProx = daFatura(prox).filter(i => i.totalParcelas).concat(pp);
+    const f = aberta(), gasto = faturasDe(f), s = situacao(gasto), c = dados.config;
+    const prox = deIdx(idx(f) + 1);
+    const jaProx = daFatura(prox).filter(i => i.totalParcelas).concat(previstas(prox))
+      .map(i => i.valorContado).concat(outros().filter(i => i.fatura === prox && i.totalParcelas && i.banco !== 'Débito').concat(previstas(prox, outros())).map(i => i.valor));
     return topo(`<span>Olá, Yu</span>${GOTINHA}`, `${sino()}`) +
       cartaoConta() +
       `<div class="card"><div class="linha cabeca"><span class="peq">Faturas de ${nomeMes(f)}</span><span class="selo ${s.classe}">${s.texto}</span></div>
-       <div class="grande">${brl(faturasDe(f))}</div>${barra(s.uso * 100, s.cor, [c.amarelo * 100, c.vermelho * 100])}
-       <div class="linha peq"><span>Nubank: ${Math.round(s.uso * 100)}% do teto</span><span>${gasto <= c.teto ? 'restam ' + brl(c.teto - gasto) : 'passou ' + brl(gasto - c.teto)}</span></div></div>
-       <div class="duas"><div class="card"><div class="peq">Previsão do Nubank</div><div class="medio">${brl(projecao(f))}</div><div class="peq">no ritmo atual</div></div>
-       <div class="card"><div class="peq">Nubank parcelado em ${nomeMes(prox)}</div><div class="medio">${brl(soma(jaProx, valorDe))}</div><div class="peq">${jaProx.length} parcela(s)</div></div></div>
-       <h3>Últimas compras</h3>` + lista([...dados.itens].sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
+       <div class="grande">${brl(gasto)}</div>${barra(s.uso * 100, s.cor, [c.amarelo * 100, c.vermelho * 100])}
+       <div class="linha peq"><span>${Math.round(s.uso * 100)}% do teto de ${brl(c.teto)}</span><span>${gasto <= c.teto ? 'restam ' + brl(c.teto - gasto) : 'passou ' + brl(gasto - c.teto)}</span></div></div>
+       <div class="duas"><div class="card"><div class="peq">Previsão das faturas</div><div class="medio">${brl(projecao(f) + gasto - total(f))}</div><div class="peq">no ritmo atual</div></div>
+       <div class="card"><div class="peq">Parcelado em ${nomeMes(prox)}</div><div class="medio">${brl(soma(jaProx, v => v))}</div><div class="peq">${jaProx.length} parcela(s)</div></div></div>
+       <h3>Últimas compras</h3>` + lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) }))).sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
   },
 
   despesas() {
@@ -270,53 +305,53 @@ const TELAS = {
       return { nome: b === 'Débito' ? b : 'C. ' + b, banco: b, grupo: 'Variáveis', valor: soma(l, i => (b === 'Nubank' ? i.valorContado : i.valor)), itens: l.map(simples) };
     }).filter(c => c.itens.length);
     const linhas = h ? h.despesas : cartoes;
-    const banco = d => String(d.banco || '').trim() || 'Sem banco';
-    const porBanco = Object.entries(linhas.reduce((m, d) => (m[banco(d)] = (m[banco(d)] || 0) + d.valor, m), {})).sort((a, b) => b[1] - a[1]);
+    const cat = d => categoriaDe(d.nome);
+    const porCategoria = Object.entries(linhas.reduce((m, d) => (m[cat(d)] = (m[cat(d)] || 0) + d.valor, m), {})).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
     const total = h ? h.totalDespesas : soma(linhas, d => d.valor);
     const situacaoDe = d => (h ? (d.pago ? 'pago' : 'em aberto') : '');
     const linha = d => {
       const itens = d.itens || (h && /^C\.\s*Nubank/i.test(d.nome) ? h.nubank : []);
-      if (!itens.length) return linhaSimples(d, [banco(d), situacaoDe(d)].filter(Boolean).join(' · '));
-      return `<details class="card cartao"><summary class="linha"><div><strong>${esc(nomeTela(d.nome))}</strong><div class="peq">${esc([banco(d), situacaoDe(d), itens.length + ' itens, toque para ver'].filter(Boolean).join(' · '))}</div></div><strong>${brl(d.valor)}</strong></summary>${itens.map(x => `<div class="linha sub"><span>${esc(x.nome)} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`;
+      if (!itens.length) return linhaSimples(d, [cat(d), situacaoDe(d)].filter(Boolean).join(' · '), corDe(cat(d)));
+      return `<details class="card cartao" style="--cor:${corDe(cat(d))}"><summary class="linha"><div><strong>${esc(nomeTela(d.nome))}</strong><div class="peq">${esc([cat(d), situacaoDe(d), itens.length + ' itens, toque para ver'].filter(Boolean).join(' · '))}</div></div><strong>${brl(d.valor)}</strong></summary>${itens.map(x => `<div class="linha sub"><span>${esc(x.nome)} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`;
     };
     const bloco = g => { const l = linhas.filter(d => d.grupo === g); return l.length ? `<h3>Despesas ${g.toLowerCase()}</h3>` + l.map(linha).join('') : ''; };
     // quem é de cada compra só existe no que foi lançado (app e aba Lançamentos)
     const lancamentos = lancado.map(i => ({ ...i, banco: 'Nubank' })).concat(doMes, h ? [] : futuras);
     const pessoas = [...new Set(lancamentos.map(i => i.responsavel).filter(Boolean))];
-    const nomesBancos = [...new Set(porBanco.map(x => x[0]).concat(doMes.map(i => i.banco)))];
-    if (!nomesBancos.includes(filtro.banco)) filtro.banco = 'Todos';
+    const nomes = porCategoria.map(x => x[0]);
+    if (!nomes.includes(filtro.categoria)) filtro.categoria = 'Todas';
     if (!pessoas.includes(filtro.pessoa)) filtro.pessoa = 'Todas';
     if (!h) filtro.status = 'Todas';
     // todas as compras do mês soltas, com os cartões já abertos
     const emItens = () => linhas.flatMap(d => {
       const itens = d.itens || (h && /^C\.\s*Nubank/i.test(d.nome) ? h.nubank : []);
-      return (itens.length ? itens : [d]).map(x => ({ nome: x.nome, valor: x.valor, parcela: x.parcela, banco: banco(d), pago: d.pago, info: situacaoDe(d) }));
+      return (itens.length ? itens : [d]).map(x => ({ nome: x.nome, valor: x.valor, parcela: x.parcela, categoria: cat(d), pago: d.pago, info: situacaoDe(d) }));
     });
-    const bancos = () => porBanco.map(([n, v]) => `<details class="banco"><summary class="linha sub"><span>${esc(n)}</span><strong>${brl(v)}</strong></summary>${emItens().filter(x => x.banco === n).map(x => `<div class="linha sub item-banco"><span>${esc(x.nome)} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`).join('');
+    const categorias = () => porCategoria.map(([n, v]) => `<details class="banco"><summary class="linha sub"><span>${esc(n)}</span><strong style="color:color-mix(in srgb,${corDe(n)} 82%,#3c322c)">${brl(v)}</strong></summary>${emItens().filter(x => x.categoria === n).map(x => `<div class="linha sub item-banco"><span>${esc(nomeTela(x.nome))} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`).join('');
     resultado = () => {
       const q = filtro.busca.trim().toLowerCase();
-      if (!q && filtro.banco === 'Todos' && filtro.status === 'Todas' && filtro.pessoa === 'Todas') {
+      if (!q && filtro.categoria === 'Todas' && filtro.status === 'Todas' && filtro.pessoa === 'Todas') {
         return bloco('Fixas') + bloco('Variáveis') +
-          (h && doMes.length ? '<h3>Lançado no app (fora do total)</h3>' + doMes.map(i => linhaSimples(simples(i), i.banco)).join('') : '');
+          (h && doMes.length ? '<h3>Lançado no app (fora do total)</h3>' + doMes.map(i => linhaSimples(simples(i), i.banco, corDe(categoriaDe(i.descricao)))).join('') : '');
       }
       // com filtro, os cartões abrem em compras soltas para a busca achar tudo
       const soltas = filtro.pessoa !== 'Todas'
-        ? lancamentos.filter(i => i.responsavel === filtro.pessoa).map(i => ({ nome: i.descricao, valor: i.valor, banco: i.banco, info: i.responsavel }))
+        ? lancamentos.filter(i => i.responsavel === filtro.pessoa).map(i => ({ nome: i.descricao, valor: i.valor, categoria: i.banco === 'Débito' ? categoriaDe(i.descricao) : 'Cartões', info: i.responsavel }))
         : emItens();
-      const l = soltas.filter(x => (filtro.banco === 'Todos' || x.banco === filtro.banco) &&
+      const l = soltas.filter(x => (filtro.categoria === 'Todas' || x.categoria === filtro.categoria) &&
         (filtro.status === 'Todas' || filtro.pessoa !== 'Todas' || x.pago === (filtro.status === 'Pagas')) &&
         (!q || x.nome.toLowerCase().includes(q)));
       return `<div class="card linha"><span class="peq">${l.length} resultado(s)</span><strong>${brl(soma(l, x => x.valor))}</strong></div>` +
-        l.map(x => linhaSimples(x, [x.banco, x.info].filter(Boolean).join(' · '))).join('');
+        l.map(x => linhaSimples(x, [x.categoria, x.info].filter(Boolean).join(' · '), corDe(x.categoria))).join('');
     };
     const filtros = `<div class="filtros"${filtrosAbertos ? '' : ' hidden'}>
       <label class="busca"><span class="rotulo">Buscar</span><input id="busca" value="${esc(filtro.busca)}" placeholder="nome da despesa" autocomplete="off"></label>` +
-      opcoes('Cartão ou banco', 'banco', ['Todos', ...nomesBancos]) +
+      opcoes('Categoria', 'categoria', ['Todas', ...nomes]) +
       (h ? opcoes('Situação', 'status', ['Todas', 'Pagas', 'Em aberto']) : '') +
       (pessoas.length > 1 ? opcoes('Pessoa', 'pessoa', ['Todas', ...pessoas]) : '') + '</div>';
     return topo('Despesas') + seletorMes(meses, mesCaixa, 'caixa') +
       `<div class="card"><div class="peq">Total de despesas</div><div class="grande">${brl(total)}</div>${h ? `<div class="peq">Saldo do mês: ${brl(h.saldo)}</div>` : '<div class="peq">Mês sem aba na planilha: só o que foi lançado no app.</div>'}</div>
-       <div class="card"><div class="linha cabeca"><span class="peq">Por banco</span>${funil()}</div>${filtros}${bancos()}</div>` +
+       <div class="card"><div class="linha cabeca"><span class="peq">Por categoria</span>${funil()}</div>${filtros}${categorias()}</div>` +
       `<div id="res">${resultado()}</div>`;
   },
 
@@ -358,16 +393,14 @@ const TELAS = {
 
   analise() {
     const ult = faturas().filter(f => f <= mes).slice(-5), max = Math.max(1, ...ult.map(despesasDe));
-    const l = daFatura(mes), t = despesasDe(mes);
-    const grupo = campo => Object.entries(l.reduce((m, i) => (m[i[campo]] = (m[i[campo]] || 0) + i.valorContado, m), {})).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
-    const bruto = soma(grupo('categoria'), x => x[1]) || 1;
+    const t = despesasDe(mes), categorias = gastosPorCategoria(mes), pessoas = gastosPorPessoa(mes);
+    const bruto = soma(categorias, x => x[1]) || 1;
     const ant = deIdx(idx(mes) - 1), tAnt = despesasDe(ant);
     const comp = !abaDoMes(mes) ? '<span class="selo">Só cartões</span>' : !tAnt ? '' : mes >= aberta() ? '<span class="selo">Parcial</span>' : `<span class="selo">${Math.round(Math.abs(t / tAnt - 1) * 100) ? `${Math.round(Math.abs(t / tAnt - 1) * 100)}% ${t > tAnt ? 'maior' : 'menor'} que` : 'Igual a'} ${nomeMes(ant)}</span>`;
     return topo('Análise') + seletorMes() + resumoDoMes(mes) +
       bloco('meses', 'Despesas mês a mês', `<div class="col">${ult.map(f => `<div class="${f === mes ? 'on' : ''}">${Math.round(despesasDe(f)).toLocaleString('pt-BR')}<i style="height:${Math.max(3, despesasDe(f) / max * 90)}px"></i>${nomeMes(f)}</div>`).join('')}</div>`, comp) +
-       (antigo(mes) ? '<div class="aviso">Os meses antigos não têm categoria nem pessoa. O valor deles é só a sua parte no Nubank.</div>' :
-         bloco('categoria', 'Nubank por categoria', grupo('categoria').map(([n, v]) => `<div class="cat"><div class="linha"><span>${esc(n)}</span><span class="peq">${brl(v)} · ${Math.round(v / bruto * 100)}%</span></div>${barra(v / bruto * 100, corCategoria(n))}</div>`).join('') || '<p class="vazio">Sem compras.</p>') +
-         bloco('pessoa', 'Nubank por pessoa', grupo('responsavel').map(([n, v]) => `<div class="linha" style="margin-top:6px"><span>${esc(n)}</span><strong style="font-weight:600">${brl(v)}</strong></div>`).join(''))) +
+       bloco('categoria', 'Gastos por categoria', categorias.map(([n, v]) => `<div class="cat"><div class="linha"><span>${esc(n)}</span><span class="peq">${brl(v)} · ${Math.round(v / bruto * 100)}%</span></div>${barra(v / bruto * 100, corDe(n))}</div>`).join('') || '<p class="vazio">Sem compras.</p>') +
+       bloco('pessoa', 'Compras por pessoa', pessoas.map(([n, v]) => `<div class="linha" style="margin-top:6px"><span>${esc(n)}</span><strong style="font-weight:600">${brl(v)}</strong></div>`).join('') || '<p class="vazio">Sem compras detalhadas neste mês.</p>') +
        maioresDoMes(mes) + seuDinheiro() + proximosMeses() +
        '<button class="link" data-sair>Desconectar este aparelho</button>';
   },
@@ -396,8 +429,8 @@ function telaLancar() {
     const fat = faturaDe(f.data.value || hojeLocal()), v = numero() || 0;
     const debito = banco === 'Débito';
     $('#parc').hidden = debito;
-    $('#previa').hidden = !(banco === 'Nubank' || (debito && dados.conta));
-    $('#depois').textContent = debito && dados.conta ? `${brl(dados.conta.saldo - v)} na conta` : `${Math.round((total(fat) + v) / (dados.config.teto || 1) * 100)}% do teto de ${nomeMes(fat)}`;
+    $('#previa').hidden = debito && !dados.conta;
+    $('#depois').textContent = debito && dados.conta ? `${brl(dados.conta.saldo - v)} na conta` : `${Math.round((faturasDe(fat) + v) / (dados.config.teto || 1) * 100)}% do teto de ${nomeMes(fat)}`;
   };
   f.oninput = () => { $('#msg').hidden = true; previa(); };
   $('#banco').onclick = e => {
@@ -565,6 +598,15 @@ document.addEventListener('touchstart', e => {
   // os meses rolam de lado sozinhos: ali o gesto não troca de página
   toque = e.touches.length === 1 && !nav.hidden && !e.target.closest('.meses') ? [e.touches[0].clientX, e.touches[0].clientY] : null;
 }, { passive: true });
+// decidido que o dedo vai para o lado, a tela não sobe nem desce junto
+let lado = null;
+document.addEventListener('touchstart', () => { lado = null; }, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!toque) return;
+  const dx = Math.abs(e.touches[0].clientX - toque[0]), dy = Math.abs(e.touches[0].clientY - toque[1]);
+  if (lado === null && Math.max(dx, dy) > 6) lado = dx > dy;
+  if (lado && e.cancelable) e.preventDefault();
+}, { passive: false });
 document.addEventListener('touchend', e => {
   if (!toque || nav.hidden) return;
   const dx = e.changedTouches[0].clientX - toque[0], dy = e.changedTouches[0].clientY - toque[1];
