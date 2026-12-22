@@ -19,6 +19,7 @@ const SHEET_CONTA = 'Conta';
 const SHEET_APLIC = 'Aplicações';
 // palavra do nome da despesa -> categoria (editável direto na planilha)
 const SHEET_CAT = 'Categorias';
+const SHEET_PAG = 'Pagamentos';
 const FIRST_ROW = 2;
 const LAST_ROW = 500; // as formulas da aba Lançamentos vão até a linha 500
 
@@ -65,6 +66,7 @@ function doPost(e) {
   if (body.action === 'ping') return json_({ ok: true });
   if (body.action === 'list') return json_({ ok: true, data: Object.assign(lerTudo_(), { historico: lerHistorico_() }) });
   if (body.action === 'add') return json_(adicionar_(body.item));
+  if (body.action === 'pagar') return json_(comTrava_(() => pagar_(body.item)));
   if (body.action === 'saldo') return json_(comTrava_(() => salvarSaldo_(body.valor)));
   if (body.action === 'aplicacao') return json_(comTrava_(() => salvarAplicacao_(body.item)));
   if (body.action === 'removerAplicacao') return json_(comTrava_(() => removerAplicacao_(body.item)));
@@ -156,6 +158,55 @@ function descontarDoSaldo_(valor, dataIso) {
   aba.getRange(2, 1).setValue(Math.round((Number(r[0]) - valor) * 100) / 100);
 }
 
+/** Marca ou desmarca uma conta como paga. A aba Pagamentos guarda o que foi descontado do saldo, para devolver certo. */
+function pagar_(item) {
+  const ss = SpreadsheetApp.getActive();
+  const mes = String((item && item.mes) || ''), nome = String((item && item.nome) || ''), linha = Number(item && item.linha) || 0;
+  const pago = !!(item && item.pago);
+  let valor = Number(item && item.valor), celula = null, jaPago = false;
+  if (!/^\d{4}-\d{2}$/.test(mes) || !nome) return { ok: false, error: 'dados_invalidos' };
+  const sh = ss.getSheets().find(x => mesDaAba_(x.getName()) === mes);
+  if (sh) {
+    // confere o nome para não marcar a linha errada se a aba tiver sido mexida
+    if (linha < 1 || String(sh.getRange(linha, 2).getValue()).trim() !== nome) return { ok: false, error: 'linha_mudou' };
+    celula = sh.getRange(linha, 1);
+    const atual = celula.getValue();
+    jaPago = atual === true || atual === 'TRUE' || atual === '🟢';
+    valor = Number(sh.getRange(linha, 3).getValue());
+  }
+  if (!isFinite(valor) || valor < 0) return { ok: false, error: 'dados_invalidos' };
+  const i = lerPagamentos_(ss).findIndex(r => r.mes === mes && r.nome === nome);
+  const registro = i < 0 ? null : lerPagamentos_(ss)[i];
+  const conta = ss.getSheetByName(SHEET_CONTA);
+  const saldo = conta && conta.getLastRow() >= 2 ? conta.getRange(2, 1, 1, 2).getValues()[0] : null;
+  const somar = v => conta.getRange(2, 1).setValue(Math.round((Number(saldo[0]) + v) * 100) / 100);
+  // conta que já vinha paga da planilha: desmarcar e marcar de novo não desconta outra vez
+  const props = PropertiesService.getScriptProperties(), jaVinha = 'JA_PAGA_' + mes + '|' + nome;
+  if (!pago && !registro && jaPago) props.setProperty(jaVinha, '1');
+  if (pago && !registro && !jaPago && props.getProperty(jaVinha)) {
+    props.deleteProperty(jaVinha);
+  } else if (pago && !registro && !jaPago) {
+    // mês anterior ao do saldo informado já está considerado nele
+    const desconta = saldo && saldo[1] instanceof Date && mes >= Utilities.formatDate(saldo[1], ss.getSpreadsheetTimeZone(), 'yyyy-MM');
+    if (desconta) somar(-valor);
+    const aba = abaOuCria_(SHEET_PAG, ['Mês', 'Conta', 'Valor (R$)', 'Pago em', 'Descontado do saldo']);
+    aba.getRange(aba.getLastRow() + 1, 1, 1, 5).setValues([["'" + mes, texto_(nome, 80), valor, new Date(), desconta ? valor : 0]]);
+  } else if (!pago && registro) {
+    // se o saldo foi digitado de novo depois do pagamento, ele já está certo
+    if (registro.descontado && saldo && registro.em >= saldo[1]) somar(registro.descontado);
+    ss.getSheetByName(SHEET_PAG).deleteRow(registro.linha);
+  }
+  if (celula) celula.setValue(typeof celula.getValue() === 'boolean' ? pago : pago ? '🟢' : '🔴');
+  return { ok: true };
+}
+
+function lerPagamentos_(ss) {
+  const aba = ss.getSheetByName(SHEET_PAG);
+  if (!aba || aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, 5).getValues()
+    .map((r, i) => ({ linha: i + 2, mes: String(r[0]).replace(/^'/, ''), nome: String(r[1]), em: r[3], descontado: Number(r[4]) || 0 }));
+}
+
 function salvarAplicacao_(item) {
   const nome = texto_(item && item.nome, 40);
   const valor = Number(item && item.valor);
@@ -235,7 +286,7 @@ function lerTudo_() {
       valorContado: Number(r[13]) || 0,
     });
   });
-  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), conta: lerConta_(ss, fmt), aplicacoes: lerAplicacoes_(ss, fmt), categorias: lerCategorias_(ss), hoje: fmt(new Date(), 'yyyy-MM-dd') };
+  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), conta: lerConta_(ss, fmt), aplicacoes: lerAplicacoes_(ss, fmt), categorias: lerCategorias_(ss), pagamentos: lerPagamentos_(ss).map(r => [r.mes, r.nome]), hoje: fmt(new Date(), 'yyyy-MM-dd') };
 }
 
 function lerOutros_(ss, fmt) {
@@ -294,7 +345,7 @@ function lerAbaMes_(sh, mes) {
     if (fimDespesas) return;
     if (/^DESPESAS/.test(r[0])) { grupo = /FIXAS/.test(r[0]) ? 'Fixas' : 'Variáveis'; noNubank = false; return; }
     if (r[0] === 'SITUAÇÃO' || r[0] === 'PAGO' || !r[1]) return;
-    const linha = { nome: r[1], valor: num(v[i][2]), parcela: r[3], banco: r[4] };
+    const linha = { linha: i + 1, nome: r[1], valor: num(v[i][2]), parcela: r[3], banco: r[4] };
     if (r[0]) {
       noNubank = /^C\.\s*Nubank/i.test(r[1]);
       if (noNubank) res.nubankTotal = linha.valor;

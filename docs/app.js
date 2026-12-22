@@ -213,6 +213,39 @@ function categoriaDe(nome) {
 }
 const corDe = c => COR_CATEGORIA[c] || corCategoria(c);
 
+/* ---------- Contas pagas ---------- */
+const marcas = {}; // o que acabou de ser tocado e ainda está indo para a planilha
+let versao = 0;
+const chavePago = (m, d) => `${m}|${d.nome}|${d.linha || 0}`;
+const estaPago = (m, d) => marcas[chavePago(m, d)] ?? (!!d.pago || (dados.pagamentos || []).some(p => p[0] === m && p[1] === d.nome));
+
+/** Contas fixas de um mês sem aba: repete as do último mês que tem, andando as parcelas. */
+function fixasPrevistas(m) {
+  const base = (dados.historico || []).filter(h => h.mes < m).pop();
+  if (!base) return [];
+  return base.despesas.filter(d => d.grupo === 'Fixas' && !/^C\./i.test(d.nome)).flatMap(d => {
+    const p = String(d.parcela || '').match(/^(\d+)\/(\d+)$/);
+    const n = p ? Number(p[1]) + idx(m) - idx(base.mes) : 0;
+    if (p && n > Number(p[2])) return [];
+    return [{ nome: d.nome, valor: d.valor, grupo: 'Fixas', parcela: p ? `${n}/${p[2]}` : d.parcela }];
+  });
+}
+
+async function pagar(nome, linha) {
+  const h = abaDoMes(mesCaixa);
+  const d = h ? h.despesas.find(x => x.linha === linha) : fixasPrevistas(mesCaixa).find(x => x.nome === nome) || { nome, valor: 0 };
+  if (!d) return;
+  const k = chavePago(mesCaixa, d), pago = !estaPago(mesCaixa, d), valor = Number($(`[data-pagar="${CSS.escape(nome)}"][data-linha="${linha}"]`).dataset.valor);
+  marcas[k] = pago; versao++; aviso = ''; erro = '';
+  desenhar();
+  try {
+    await api('pagar', { item: { mes: mesCaixa, nome, linha, pago, valor } });
+    dados = await api('list'); guardar('dados', dados);
+  } catch (e) { erro = e.message; }
+  delete marcas[k];
+  if (!nav.hidden) desenhar();
+}
+
 /* ---------- Pedaços de tela ---------- */
 const topo = (titulo, extra) => `<div class="topo"><h2>${titulo}</h2>${extra || ''}</div>`;
 const barra = (p, cor, marcas) => `<div class="barra"><i style="width:${Math.max(0, Math.min(100, p))}%;background:${cor || 'var(--marrom)'}"></i>${marcas ? marcas.map(m => `<b style="left:${m}%"></b>`).join('') : ''}</div>`;
@@ -220,7 +253,7 @@ const corCategoria = c => { let n = 0; for (const x of String(c)) n += x.charCod
 const linhaItem = i => `<div class="card item"><em style="background:${corCategoria(i.categoria)}"></em><div><strong>${esc(i.descricao)}</strong><div class="peq">${diaMes(i.data)} · ${esc(i.categoria)} · ${esc(i.responsavel)}${i.conferencia === 'Conferido' ? ' · conferida' : ''}</div></div><span>${brl(i.valor)}</span></div>`;
 // na planilha o cartão se chama "C. Nubank"; na tela, "Cartão Nubank"
 const nomeTela = n => String(n).replace(/^C\.\s*/i, 'Cartão ');
-const linhaSimples = (x, info, cor) => `<div class="card item"><em style="background:${cor || 'var(--marrom)'}"></em><div><strong>${esc(nomeTela(x.nome))}</strong><div class="peq">${esc([info, x.parcela].filter(Boolean).join(' · '))}</div></div><span>${brl(x.valor)}</span></div>`;
+const linhaSimples = (x, info, cor, marca) => `<div class="card item">${marca || `<em style="background:${cor || 'var(--marrom)'}"></em>`}<div><strong>${esc(nomeTela(x.nome))}</strong><div class="peq">${esc([info, x.parcela].filter(Boolean).join(' · '))}</div></div><span>${brl(x.valor)}</span></div>`;
 const lista = l => l.length ? [...l].sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).map(linhaItem).join('') : '<p class="vazio">Nenhuma compra aqui.</p>';
 const chips = (opcoes, atual, acao) => `<div class="chips">${opcoes.map(o => `<button type="button" class="${o === atual ? 'on' : ''}" data-${acao}="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
 const faturas = () => [...new Set([aberta(), ...dados.itens.map(i => i.fatura), ...(dados.historico || []).filter(h => h.nubankTotal && h.mes < aberta()).map(h => h.mes)].filter(Boolean))].sort();
@@ -285,7 +318,7 @@ const TELAS = {
        <div class="linha peq"><span>${Math.round(s.uso * 100)}% do teto de ${brl(c.teto)}</span><span>${gasto <= c.teto ? 'restam ' + brl(c.teto - gasto) : 'passou ' + brl(gasto - c.teto)}</span></div></div>
        <div class="duas"><div class="card"><div class="peq">Previsão das faturas</div><div class="medio">${brl(projecao(f) + gasto - total(f))}</div><div class="peq">no ritmo atual</div></div>
        <div class="card"><div class="peq">Parcelado em ${nomeMes(prox)}</div><div class="medio">${brl(soma(jaProx, v => v))}</div><div class="peq">${jaProx.length} parcela(s)</div></div></div>
-       <h3>Últimas compras</h3>` + lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) }))).sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
+       <h3 class="com-mais">Últimas compras<button type="button" class="lancar" data-lancar aria-label="Nova compra">${svg('mais')}</button></h3>` + lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) }))).sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
   },
 
   despesas() {
@@ -304,15 +337,22 @@ const TELAS = {
       const l = b === 'Nubank' ? lancado : doMes.concat(futuras).filter(i => i.banco === b);
       return { nome: b === 'Débito' ? b : 'C. ' + b, banco: b, grupo: 'Variáveis', valor: soma(l, i => (b === 'Nubank' ? i.valorContado : i.valor)), itens: l.map(simples) };
     }).filter(c => c.itens.length);
-    const linhas = h ? h.despesas : cartoes;
+    const linhas = h ? h.despesas : fixasPrevistas(mesCaixa).concat(cartoes);
+    // débito sai na hora da compra, então já nasce pago
+    const pagoDe = d => d.nome === 'Débito' || estaPago(mesCaixa, d);
     const cat = d => categoriaDe(d.nome);
     const porCategoria = Object.entries(linhas.reduce((m, d) => (m[cat(d)] = (m[cat(d)] || 0) + d.valor, m), {})).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
     const total = h ? h.totalDespesas : soma(linhas, d => d.valor);
-    const situacaoDe = d => (h ? (d.pago ? 'pago' : 'em aberto') : '');
+    const situacaoDe = d => (pagoDe(d) ? 'pago' : 'em aberto');
+    const bolinha = d => {
+      const p = pagoDe(d), estilo = `style="--cor:${corDe(cat(d))}"`;
+      if (d.nome === 'Débito') return `<span class="marca on" ${estilo}></span>`;
+      return `<button type="button" class="marca${p ? ' on' : ''}" ${estilo} data-pagar="${esc(d.nome)}" data-linha="${d.linha || 0}" data-valor="${d.valor}" aria-pressed="${p}" aria-label="${esc(nomeTela(d.nome))}: ${p ? 'paga' : 'em aberto'}"></button>`;
+    };
     const linha = d => {
       const itens = d.itens || (h && /^C\.\s*Nubank/i.test(d.nome) ? h.nubank : []);
-      if (!itens.length) return linhaSimples(d, [cat(d), situacaoDe(d)].filter(Boolean).join(' · '), corDe(cat(d)));
-      return `<details class="card cartao" style="--cor:${corDe(cat(d))}"><summary class="linha"><div><strong>${esc(nomeTela(d.nome))}</strong><div class="peq">${esc([cat(d), situacaoDe(d), itens.length + ' itens, toque para ver'].filter(Boolean).join(' · '))}</div></div><strong>${brl(d.valor)}</strong></summary>${itens.map(x => `<div class="linha sub"><span>${esc(x.nome)} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`;
+      if (!itens.length) return linhaSimples(d, [cat(d), situacaoDe(d)].join(' · '), '', bolinha(d));
+      return `<details class="card cartao"><summary class="linha">${bolinha(d)}<div><strong>${esc(nomeTela(d.nome))}</strong><div class="peq">${esc([cat(d), situacaoDe(d), itens.length + ' itens, toque para ver'].filter(Boolean).join(' · '))}</div></div><strong>${brl(d.valor)}</strong></summary>${itens.map(x => `<div class="linha sub"><span>${esc(x.nome)} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`;
     };
     const bloco = g => { const l = linhas.filter(d => d.grupo === g); return l.length ? `<h3>Despesas ${g.toLowerCase()}</h3>` + l.map(linha).join('') : ''; };
     // quem é de cada compra só existe no que foi lançado (app e aba Lançamentos)
@@ -321,11 +361,10 @@ const TELAS = {
     const nomes = porCategoria.map(x => x[0]);
     if (!nomes.includes(filtro.categoria)) filtro.categoria = 'Todas';
     if (!pessoas.includes(filtro.pessoa)) filtro.pessoa = 'Todas';
-    if (!h) filtro.status = 'Todas';
     // todas as compras do mês soltas, com os cartões já abertos
     const emItens = () => linhas.flatMap(d => {
       const itens = d.itens || (h && /^C\.\s*Nubank/i.test(d.nome) ? h.nubank : []);
-      return (itens.length ? itens : [d]).map(x => ({ nome: x.nome, valor: x.valor, parcela: x.parcela, categoria: cat(d), pago: d.pago, info: situacaoDe(d) }));
+      return (itens.length ? itens : [d]).map(x => ({ nome: x.nome, valor: x.valor, parcela: x.parcela, categoria: cat(d), pago: pagoDe(d), info: situacaoDe(d), conta: itens.length ? null : d }));
     });
     const categorias = () => porCategoria.map(([n, v]) => `<details class="banco"><summary class="linha sub"><span>${esc(n)}</span><strong style="color:color-mix(in srgb,${corDe(n)} 82%,#3c322c)">${brl(v)}</strong></summary>${emItens().filter(x => x.categoria === n).map(x => `<div class="linha sub item-banco"><span>${esc(nomeTela(x.nome))} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`).join('');
     resultado = () => {
@@ -342,15 +381,15 @@ const TELAS = {
         (filtro.status === 'Todas' || filtro.pessoa !== 'Todas' || x.pago === (filtro.status === 'Pagas')) &&
         (!q || x.nome.toLowerCase().includes(q)));
       return `<div class="card linha"><span class="peq">${l.length} resultado(s)</span><strong>${brl(soma(l, x => x.valor))}</strong></div>` +
-        l.map(x => linhaSimples(x, [x.categoria, x.info].filter(Boolean).join(' · '), corDe(x.categoria))).join('');
+        l.map(x => linhaSimples(x, [x.categoria, x.info].filter(Boolean).join(' · '), corDe(x.categoria), x.conta && bolinha(x.conta))).join('');
     };
     const filtros = `<div class="filtros"${filtrosAbertos ? '' : ' hidden'}>
       <label class="busca"><span class="rotulo">Buscar</span><input id="busca" value="${esc(filtro.busca)}" placeholder="nome da despesa" autocomplete="off"></label>` +
       opcoes('Categoria', 'categoria', ['Todas', ...nomes]) +
-      (h ? opcoes('Situação', 'status', ['Todas', 'Pagas', 'Em aberto']) : '') +
+      opcoes('Situação', 'status', ['Todas', 'Pagas', 'Em aberto']) +
       (pessoas.length > 1 ? opcoes('Pessoa', 'pessoa', ['Todas', ...pessoas]) : '') + '</div>';
     return topo('Despesas') + seletorMes(meses, mesCaixa, 'caixa') +
-      `<div class="card"><div class="peq">Total de despesas</div><div class="grande">${brl(total)}</div>${h ? `<div class="peq">Saldo do mês: ${brl(h.saldo)}</div>` : '<div class="peq">Mês sem aba na planilha: só o que foi lançado no app.</div>'}</div>
+      `<div class="card"><div class="peq">Total de despesas</div><div class="grande">${brl(total)}</div><div class="peq resumo">${[h ? `Saldo ${brl(h.saldo)}` : '', `Pago ${brl(soma(linhas.filter(pagoDe), d => d.valor))}`, `Falta ${brl(soma(linhas.filter(d => !pagoDe(d)), d => d.valor))}`].filter(Boolean).map(t => `<span>${t}</span>`).join('<i>·</i>')}</div>${h ? '' : '<div class="peq">Mês sem aba na planilha: fixas previstas e o que foi lançado.</div>'}</div>
        <div class="card"><div class="linha cabeca"><span class="peq">Por categoria</span>${funil()}</div>${filtros}${categorias()}</div>` +
       `<div id="res">${resultado()}</div>`;
   },
@@ -548,10 +587,26 @@ async function api(action, extra) {
 async function atualizar() {
   if (carregando) return;
   carregando = true; erro = '';
-  try { dados = await api('list'); guardar('dados', dados); }
+  const v = versao;
+  try { const novo = await api('list'); if (v === versao) { dados = novo; guardar('dados', dados); } }
   catch (e) { erro = e.message + ' Mostrando os últimos dados salvos.'; }
   carregando = false;
   if (!nav.hidden) desenhar();
+}
+
+/** Sem barra embaixo: os pontinhos ao lado do título dizem em qual tela está (e também aceitam toque). */
+function porPontos() {
+  const t = $('#tela .topo'), h = t.querySelector('h2'), sino = t.querySelector('[data-avisos]'), p = document.createElement('div');
+  p.className = 'pontos';
+  p.innerHTML = ORDEM.map(n => `<button type="button" class="${n === aba ? 'on' : ''}" data-aba="${n}" aria-label="${n === 'aplicacoes' ? 'aplicações' : n}"></button>`).join('');
+  t.insertBefore(p, sino);
+  // pontinhos e sininho ficam no meio das letras do título, mesmo com a gotinha deixando a linha mais alta
+  const m = document.createElement('i');
+  m.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  (h.querySelector('span') || h).appendChild(m);
+  const meio = m.getBoundingClientRect().top - parseFloat(getComputedStyle(h).fontSize) * 0.36;
+  m.remove();
+  [p, sino].forEach(e => { if (!e) return; const r = e.getBoundingClientRect(); e.style.top = meio - (r.top + r.height / 2) + 'px'; });
 }
 
 function desenhar() {
@@ -562,7 +617,7 @@ function desenhar() {
   nav.hidden = false;
   const m = $('.meses'), on = m && m.querySelector('.on');
   if (on) m.scrollLeft = on.offsetLeft - m.offsetLeft - (m.clientWidth - on.clientWidth) / 2;
-  nav.innerHTML = `<div class="pill">${ORDEM.map(n => `<button class="${n === aba ? 'on' : ''}" data-aba="${n}" aria-label="${n === 'aplicacoes' ? 'aplicações' : n}">${svg(n)}</button>`).join('')}</div><button class="mais" data-lancar aria-label="Nova compra">${svg('mais')}</button>`;
+  porPontos();
 }
 
 document.addEventListener('click', e => {
@@ -573,6 +628,7 @@ document.addEventListener('click', e => {
   if (d.aba) { aba = d.aba; aviso = ''; filtrosAbertos = false; desenhar(); scrollTo(0, 0); }
   else if (d.mes) { mes = d.mes; desenhar(); }
   else if (d.caixa) { mesCaixa = d.caixa; desenhar(); }
+  else if (d.pagar !== undefined) { e.preventDefault(); pagar(d.pagar, Number(d.linha)); }
   else if (d.op) { filtro[d.op] = d.valor; desenhar(); }
   else if ('funil' in d) {
     filtrosAbertos = !filtrosAbertos;
