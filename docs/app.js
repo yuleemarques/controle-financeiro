@@ -86,7 +86,7 @@ const todas = () => dados.itens.concat(outros());
 const aplicacoes = () => dados.aplicacoes || [];
 const aplicado = () => soma(aplicacoes(), a => a.valor);
 const dataCurta = d => `${diaMes(d)} ${d.slice(0, 4)}`;
-// aceita "1.865,49", "1865,49" e "1865.49"
+// aceita "1.234,56", "1234,56" e "1234.56"
 const emNumero = t => { const s = String(t).trim().replace(/[R$%\s]/g, ''); return s ? Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s) : NaN; };
 const paraCampo = n => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
