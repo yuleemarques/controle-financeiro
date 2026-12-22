@@ -1,0 +1,220 @@
+/**
+ * Backend do app de controle financeiro.
+ * Fica dentro da planilha "Contas Mensais 2026" (Extensões > Apps Script).
+ * Faz tres coisas, sem IA e sem custo:
+ *  1. API (doGet/doPost) que o app usa para ler e gravar nos Lançamentos.
+ *  2. Resumo da fatura (gasto, teto, categorias, responsáveis, parcelas).
+ *  3. Alerta por e-mail quando o gasto passa de 70%, 90% e 100% do teto.
+ *
+ * Antes de publicar, rode setup() uma vez para criar a chave de acesso.
+ */
+
+const SHEET_LANC = 'Lançamentos';
+const SHEET_CONFIG = 'Config';
+const FIRST_ROW = 2;
+const LAST_ROW = 500; // as formulas da aba Lançamentos vão até a linha 500
+
+/* ---------- Configuração e segurança ---------- */
+
+/** Rode uma vez. Gera a chave que o app vai pedir no primeiro acesso. */
+function setup() {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('APP_KEY')) {
+    props.setProperty('APP_KEY', Utilities.getUuid() + Utilities.getUuid());
+  }
+  Logger.log('Chave do app (guarde e digite no celular): ' + props.getProperty('APP_KEY'));
+  criarGatilho();
+}
+
+function criarGatilho() {
+  ScriptApp.getProjectTriggers().forEach(t => {
+    if (t.getHandlerFunction() === 'verificarTeto') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('verificarTeto').timeBased().everyHours(3).create();
+}
+
+function autorizado_(key) {
+  const real = PropertiesService.getScriptProperties().getProperty('APP_KEY');
+  return real && key && key === real;
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- API ---------- */
+
+/** Só confirma que está no ar. Nenhum dado sai por aqui, para a chave não ir no endereço. */
+function doGet() {
+  return json_({ ok: true });
+}
+
+/** Leitura e gravação: a chave vai no corpo do pedido. */
+function doPost(e) {
+  let body;
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'json_invalido' }); }
+  if (!body || !autorizado_(body.key)) return json_({ ok: false, error: 'nao_autorizado' });
+  if (body.action === 'ping') return json_({ ok: true });
+  if (body.action === 'list') return json_({ ok: true, data: Object.assign(lerTudo_(), { historico: lerHistorico_() }) });
+  if (body.action === 'add') return json_(adicionar_(body.item));
+  return json_({ ok: false, error: 'acao_desconhecida' });
+}
+
+/** Grava a compra na proxima linha livre das colunas A:D. As demais colunas sao formulas. */
+function adicionar_(item) {
+  const valor = Number(item && item.valor);
+  const desc = String((item && item.descricao) || '').trim();
+  const data = item && item.data ? new Date(item.data + 'T12:00:00') : null;
+  if (!desc || !isFinite(valor) || !data || isNaN(data)) return { ok: false, error: 'dados_invalidos' };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = SpreadsheetApp.getActive().getSheetByName(SHEET_LANC);
+    const colB = sh.getRange(FIRST_ROW, 2, LAST_ROW - FIRST_ROW + 1, 1).getValues();
+    let n = 0;
+    for (let i = 0; i < colB.length; i++) if (colB[i][0] !== '') n = i + 1;
+    const row = FIRST_ROW + n;
+    if (row > LAST_ROW) return { ok: false, error: 'planilha_cheia' };
+    // apóstrofo: texto começando com = ou + não vira fórmula
+    const texto = /^[=+]/.test(desc) ? "'" + desc : desc;
+    sh.getRange(row, 1, 1, 4).setValues([[data, texto, valor, 'Manual']]);
+    // pessoa escolhida no app substitui a fórmula da coluna G só nesta linha
+    const resp = String(item.responsavel || '');
+    const pessoas = SpreadsheetApp.getActive().getSheetByName(SHEET_CONFIG).getRange('A10:A13').getValues().map(r => r[0]);
+    if (resp && pessoas.indexOf(resp) >= 0) sh.getRange(row, 7).setValue(resp);
+    SpreadsheetApp.flush();
+    // a compra já foi gravada: falha no e-mail não pode virar erro no app
+    try { verificarTeto(); } catch (err) { console.error(err); }
+    return { ok: true, linha: row };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ---------- Leitura e resumo ---------- */
+
+function lerTudo_() {
+  const ss = SpreadsheetApp.getActive();
+  const tz = ss.getSpreadsheetTimeZone();
+  const lanc = ss.getSheetByName(SHEET_LANC).getRange(FIRST_ROW, 1, LAST_ROW - FIRST_ROW + 1, 14).getValues();
+  const cfg = ss.getSheetByName(SHEET_CONFIG);
+  const config = {
+    teto: Number(cfg.getRange('B3').getValue()),
+    amarelo: Number(cfg.getRange('B4').getValue()),
+    vermelho: Number(cfg.getRange('B5').getValue()),
+    responsaveis: cfg.getRange('A10:A13').getValues().map(r => r[0]).filter(String),
+  };
+  const fmt = (d, p) => (d instanceof Date ? Utilities.formatDate(d, tz, p) : '');
+  const itens = [];
+  lanc.forEach((r, i) => {
+    if (r[1] === '' || r[0] === '') return;
+    itens.push({
+      linha: FIRST_ROW + i,
+      data: fmt(r[0], 'yyyy-MM-dd'),
+      descricao: r[1],
+      valor: Number(r[2]),
+      origem: r[3],
+      fatura: fmt(r[4], 'yyyy-MM'),
+      categoria: r[5],
+      responsavel: r[6],
+      parcela: r[7],
+      parcelaAtual: r[8] === '' ? null : Number(r[8]),
+      totalParcelas: r[9] === '' ? null : Number(r[9]),
+      restantes: Number(r[11]) || 0,
+      conferencia: r[12],
+      valorContado: Number(r[13]) || 0,
+    });
+  });
+  return { config: config, itens: itens, hoje: fmt(new Date(), 'yyyy-MM-dd') };
+}
+
+/* ---------- Meses antigos (abas MM/AAAA), somente leitura ---------- */
+
+// a aba "01-2025" é, na verdade, janeiro de 2026
+const APELIDOS = { '01-2025': '2026-01' };
+
+function mesDaAba_(nome) {
+  if (APELIDOS[nome]) return APELIDOS[nome];
+  const m = nome.match(/^(\d{2})[-\/](\d{4})$/);
+  return m && Number(m[2]) >= 2026 ? m[2] + '-' + m[1] : null;
+}
+
+function lerHistorico_() {
+  return SpreadsheetApp.getActive().getSheets()
+    .map(sh => ({ sh: sh, mes: mesDaAba_(sh.getName()) }))
+    .filter(x => x.mes)
+    .map(x => lerAbaMes_(x.sh, x.mes))
+    .sort((a, b) => a.mes.localeCompare(b.mes));
+}
+
+function lerAbaMes_(sh, mes) {
+  const faixa = sh.getRange(1, 1, Math.max(2, Math.min(sh.getLastRow(), 150)), 10);
+  const v = faixa.getValues();
+  const t = faixa.getDisplayValues().map(r => r.map(c => c.trim()));
+  const num = x => (typeof x === 'number' ? x : 0);
+  const res = {
+    mes: mes, receitas: [], despesas: [], nubank: [], nubankTotal: 0,
+    terceiros: num(v[1][6]), totalReceitas: num(v[1][7]), totalDespesas: num(v[1][8]), saldo: num(v[1][9]),
+  };
+  let grupo = '', noNubank = false, fimDespesas = false, emReceitas = false;
+  t.forEach((r, i) => {
+    // receitas: colunas G (nome), I (valor) e J (parcela), abaixo do título RECEBIMENTOS
+    if (r[6] === 'RECEBIMENTOS') emReceitas = true;
+    else if (emReceitas && r[6] && num(v[i][8])) res.receitas.push({ nome: r[6], valor: num(v[i][8]), parcela: r[9] });
+
+    // despesas: colunas A (situação), B (nome), C (valor) e D (parcela)
+    if (/^RECEBIMENTO TERCEIROS/.test(r[0])) fimDespesas = true;
+    if (fimDespesas) return;
+    if (/^DESPESAS/.test(r[0])) { grupo = /FIXAS/.test(r[0]) ? 'Fixas' : 'Variáveis'; noNubank = false; return; }
+    if (r[0] === 'SITUAÇÃO' || r[0] === 'PAGO' || !r[1]) return;
+    const linha = { nome: r[1], valor: num(v[i][2]), parcela: r[3] };
+    if (r[0]) {
+      noNubank = /^C\.\s*Nubank/i.test(r[1]);
+      if (noNubank) res.nubankTotal = linha.valor;
+      if (linha.valor) res.despesas.push(Object.assign(linha, { grupo: grupo, pago: r[0] === '🟢' || r[0] === 'TRUE' }));
+    } else if (noNubank && linha.valor) {
+      res.nubank.push(linha);
+    }
+  });
+  return res;
+}
+
+/** Fatura aberta hoje: compras do mes M vencem em M+1 (vencimento dia 8). */
+function faturaAberta_(hojeIso) {
+  const d = new Date(hojeIso + 'T12:00:00');
+  const f = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+  return f.getFullYear() + '-' + ('0' + (f.getMonth() + 1)).slice(-2);
+}
+
+/* ---------- Alerta por e-mail ---------- */
+
+function verificarTeto() {
+  const dados = lerTudo_();
+  const fatura = faturaAberta_(dados.hoje);
+  const gasto = dados.itens.filter(i => i.fatura === fatura).reduce((s, i) => s + i.valorContado, 0);
+  const teto = dados.config.teto;
+  if (!teto) return;
+  const uso = gasto / teto;
+
+  let nivel = 0;
+  if (uso >= 1) nivel = 3;
+  else if (uso >= dados.config.vermelho) nivel = 2;
+  else if (uso >= dados.config.amarelo) nivel = 1;
+
+  const props = PropertiesService.getScriptProperties();
+  const chave = 'ULTIMO_NIVEL_' + fatura;
+  const ultimo = Number(props.getProperty(chave) || 0);
+  if (nivel <= ultimo) return;
+
+  const titulos = ['', 'Atenção: ' + Math.round(dados.config.amarelo * 100) + '% do teto',
+                   'Quase no teto: ' + Math.round(dados.config.vermelho * 100) + '% do teto', 'Teto do cartão ultrapassado'];
+  const brl = n => 'R$ ' + n.toFixed(2).replace('.', ',');
+  MailApp.sendEmail({
+    to: Session.getEffectiveUser().getEmail(),
+    subject: 'Cartão Nubank: ' + titulos[nivel],
+    body: 'Fatura ' + fatura + '\nGasto: ' + brl(gasto) + '\nTeto: ' + brl(teto) +
+          '\nUso do teto: ' + Math.round(uso * 100) + '%\nFalta: ' + brl(teto - gasto),
+  });
+  props.setProperty(chave, String(nivel));
+}
