@@ -13,7 +13,10 @@ const SHEET_LANC = 'Lançamentos';
 const SHEET_CONFIG = 'Config';
 // Lançamentos é só do Nubank; os outros cartões ficam numa aba própria, fora do teto
 const SHEET_OUTROS = 'Outros cartões';
-const OUTROS_BANCOS = ['Riachuelo', 'Mercado Pago', 'Inter'];
+const OUTROS_BANCOS = ['Riachuelo', 'Mercado Pago', 'Inter', 'Débito'];
+// saldo da conta e aplicações: digitados no app
+const SHEET_CONTA = 'Conta';
+const SHEET_APLIC = 'Aplicações';
 const FIRST_ROW = 2;
 const LAST_ROW = 500; // as formulas da aba Lançamentos vão até a linha 500
 
@@ -60,6 +63,9 @@ function doPost(e) {
   if (body.action === 'ping') return json_({ ok: true });
   if (body.action === 'list') return json_({ ok: true, data: Object.assign(lerTudo_(), { historico: lerHistorico_() }) });
   if (body.action === 'add') return json_(adicionar_(body.item));
+  if (body.action === 'saldo') return json_(comTrava_(() => salvarSaldo_(body.valor)));
+  if (body.action === 'aplicacao') return json_(comTrava_(() => salvarAplicacao_(body.item)));
+  if (body.action === 'removerAplicacao') return json_(comTrava_(() => removerAplicacao_(body.item)));
   return json_({ ok: false, error: 'acao_desconhecida' });
 }
 
@@ -89,13 +95,10 @@ function adicionar_(item) {
     const resp = digitado ? semFormula(pessoas.find(p => simples(p) === simples(digitado)) || digitado) : '';
     if (OUTROS_BANCOS.indexOf(item.banco) >= 0) {
       const ss = SpreadsheetApp.getActive();
-      let aba = ss.getSheetByName(SHEET_OUTROS);
-      if (!aba) {
-        aba = ss.insertSheet(SHEET_OUTROS, ss.getSheets().length);
-        aba.getRange(1, 1, 1, 5).setValues([['Data', 'Descrição', 'Valor (R$)', 'Cartão', 'Pessoa']]);
-      }
+      const aba = abaOuCria_(SHEET_OUTROS, ['Data', 'Descrição', 'Valor (R$)', 'Cartão', 'Pessoa']);
       const nova = aba.getLastRow() + 1;
       aba.getRange(nova, 1, 1, 5).setValues([[data, texto, valor, item.banco, resp]]);
+      if (item.banco === 'Débito') descontarDoSaldo_(valor, item.data);
       return { ok: true, linha: nova };
     }
     sh.getRange(row, 1, 1, 4).setValues([[data, texto, valor, 'Manual']]);
@@ -108,6 +111,85 @@ function adicionar_(item) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ---------- Saldo e aplicações ---------- */
+
+function comTrava_(f) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try { return f(); } finally { lock.releaseLock(); }
+}
+
+function abaOuCria_(nome, cabecalho) {
+  const ss = SpreadsheetApp.getActive();
+  let aba = ss.getSheetByName(nome);
+  if (!aba) {
+    aba = ss.insertSheet(nome, ss.getSheets().length);
+    aba.getRange(1, 1, 1, cabecalho.length).setValues([cabecalho]);
+  }
+  return aba;
+}
+
+const texto_ = (t, max) => {
+  const s = String(t || '').trim().slice(0, max);
+  return /^[=+]/.test(s) ? "'" + s : s;
+};
+
+function salvarSaldo_(valor) {
+  const v = Number(valor);
+  if (valor === '' || valor === null || !isFinite(v)) return { ok: false, error: 'dados_invalidos' };
+  abaOuCria_(SHEET_CONTA, ['Saldo (R$)', 'Informado em']).getRange(2, 1, 1, 2).setValues([[v, new Date()]]);
+  return { ok: true };
+}
+
+/** Só desconta compra feita do dia do saldo informado em diante: as antigas ele já considera. */
+function descontarDoSaldo_(valor, dataIso) {
+  const ss = SpreadsheetApp.getActive();
+  const aba = ss.getSheetByName(SHEET_CONTA);
+  if (!aba || aba.getLastRow() < 2) return;
+  const r = aba.getRange(2, 1, 1, 2).getValues()[0];
+  if (!(r[1] instanceof Date) || dataIso < Utilities.formatDate(r[1], ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd')) return;
+  aba.getRange(2, 1).setValue(Math.round((Number(r[0]) - valor) * 100) / 100);
+}
+
+function salvarAplicacao_(item) {
+  const nome = texto_(item && item.nome, 40);
+  const valor = Number(item && item.valor);
+  const cdi = Number(item && item.cdi) || '';
+  if (!nome || !isFinite(valor) || valor < 0) return { ok: false, error: 'dados_invalidos' };
+  const aba = abaOuCria_(SHEET_APLIC, ['Nome', 'Banco', 'Valor (R$)', '% do CDI', 'Vencimento', 'Atualizado em']);
+  const linha = Number(item.linha) || aba.getLastRow() + 1;
+  if (linha < 2 || linha > aba.getLastRow() + 1) return { ok: false, error: 'dados_invalidos' };
+  const venc = item.vencimento ? new Date(item.vencimento + 'T12:00:00') : '';
+  aba.getRange(linha, 1, 1, 6).setValues([[nome, texto_(item.banco, 30), valor, cdi, venc, new Date()]]);
+  return { ok: true };
+}
+
+function removerAplicacao_(item) {
+  const aba = SpreadsheetApp.getActive().getSheetByName(SHEET_APLIC);
+  const linha = Number(item && item.linha);
+  // confere o nome para não apagar a linha errada se a aba tiver sido mexida
+  if (!aba || !(linha >= 2 && linha <= aba.getLastRow()) || String(aba.getRange(linha, 1).getValue()) !== String(item.nome)) {
+    return { ok: false, error: 'linha_mudou' };
+  }
+  aba.deleteRow(linha);
+  return { ok: true };
+}
+
+function lerConta_(ss, fmt) {
+  const aba = ss.getSheetByName(SHEET_CONTA);
+  if (!aba || aba.getLastRow() < 2) return null;
+  const r = aba.getRange(2, 1, 1, 2).getValues()[0];
+  return r[0] === '' ? null : { saldo: Number(r[0]), em: fmt(r[1], 'yyyy-MM-dd') };
+}
+
+function lerAplicacoes_(ss, fmt) {
+  const aba = ss.getSheetByName(SHEET_APLIC);
+  if (!aba || aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, 6).getValues()
+    .map((r, i) => ({ linha: i + 2, nome: String(r[0]), banco: String(r[1]), valor: Number(r[2]) || 0, cdi: Number(r[3]) || 0, vencimento: fmt(r[4], 'yyyy-MM-dd'), em: fmt(r[5], 'yyyy-MM-dd') }))
+    .filter(a => a.nome);
 }
 
 /* ---------- Leitura e resumo ---------- */
@@ -144,7 +226,7 @@ function lerTudo_() {
       valorContado: Number(r[13]) || 0,
     });
   });
-  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), hoje: fmt(new Date(), 'yyyy-MM-dd') };
+  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), conta: lerConta_(ss, fmt), aplicacoes: lerAplicacoes_(ss, fmt), hoje: fmt(new Date(), 'yyyy-MM-dd') };
 }
 
 function lerOutros_(ss, fmt) {
@@ -156,7 +238,9 @@ function lerOutros_(ss, fmt) {
       const p = String(r[1]).match(/(\d+)\/(\d+)\s*$/);
       return {
         linha: i + 2, data: fmt(r[0], 'yyyy-MM-dd'), descricao: r[1], valor: Number(r[2]) || 0, banco: r[3],
-        responsavel: r[4] || 'Eu', fatura: fmt(new Date(r[0].getFullYear(), r[0].getMonth() + 1, 1, 12), 'yyyy-MM'),
+        responsavel: r[4] || 'Eu',
+        // débito sai na hora; cartão é pago no mês seguinte
+        fatura: fmt(new Date(r[0].getFullYear(), r[0].getMonth() + (r[3] === 'Débito' ? 0 : 1), 1, 12), 'yyyy-MM'),
         parcelaAtual: p ? Number(p[1]) : null, totalParcelas: p ? Number(p[2]) : null,
       };
     });
