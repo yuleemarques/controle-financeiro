@@ -341,7 +341,10 @@ const TELAS = {
        <div class="linha peq"><span>${Math.round(s.uso * 100)}% do teto de ${brl(c.teto)}</span><span>${gasto <= c.teto ? 'restam ' + brl(c.teto - gasto) : 'passou ' + brl(gasto - c.teto)}</span></div></div>
        <div class="duas"><div class="card"><div class="peq">Previsão das faturas</div><div class="medio">${brl(projecao(f) + gasto - total(f))}</div><div class="peq">no ritmo atual</div></div>
        <div class="card"><div class="peq">Parcelado em ${nomeMes(prox)}</div><div class="medio">${brl(soma(jaProx, v => v))}</div><div class="peq">${jaProx.length} parcela(s)</div></div></div>
-       <h3>Últimas compras</h3>` + lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) }))).sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
+       <div class="linha titulo"><h3>Últimas compras</h3><details class="opcao tipo"><summary class="funil" aria-label="Filtrar por débito ou crédito">${svg('funil')}${tipo === 'Todas' ? '' : '<b class="num">1</b>'}</summary><div>${['Todas', 'Débito', 'Crédito'].map(o => `<button type="button" class="${o === tipo ? 'on' : ''}" data-tipo="${o}">${o}</button>`).join('')}</div></details></div>` +
+      lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) })))
+        .filter(i => tipo === 'Todas' || (i.banco === 'Débito') === (tipo === 'Débito'))
+        .sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
   },
 
   despesas() {
@@ -393,11 +396,13 @@ const TELAS = {
     });
     const categorias = () => porCategoria.map(([n, v]) => `<details class="banco"><summary class="linha sub"><span>${esc(n)}</span><strong style="color:color-mix(in srgb,${corDe(n)} 82%,#3c322c)">${brl(v)}</strong></summary>${emItens().filter(x => x.categoria === n).map(x => `<div class="linha sub item-banco"><span>${esc(nomeTela(x.nome))} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`).join('');
     desenharAbertas = () => { $('#abertas').innerHTML = emAberto(); };
+    // débito fica só no Início; crédito entra na linha do cartão. Sobra o cartão que a aba do mês não tem
+    const semCartao = h ? doMes.filter(i => i.banco !== 'Débito' && !h.despesas.some(d => linhaDoCartao(d, i.banco) || (i.banco === 'Mercado Pago' && linhaDoCartao(d, 'Mercado Livre')))) : [];
     resultado = () => {
       const q = filtro.busca.trim().toLowerCase();
       if (!q && filtro.categoria === 'Todas' && filtro.status === 'Todas' && filtro.pessoa === 'Todas') {
         return bloco('Fixas') + bloco('Variáveis') +
-          (h && doMes.length ? '<h3>Lançado no app (fora do total)</h3>' + doMes.map(i => linhaSimples(simples(i), i.banco, corDe(categoriaDe(i.descricao)))).join('') : '');
+          (semCartao.length ? '<h3>Cartões fora da planilha (não somam no total)</h3>' + semCartao.map(i => linhaSimples(simples(i), i.banco, corDe(categoriaDe(i.descricao)))).join('') : '');
       }
       // com filtro, os cartões abrem em compras soltas para a busca achar tudo
       const soltas = filtro.pessoa !== 'Todas'
@@ -451,9 +456,17 @@ const TELAS = {
   },
 };
 
+let tipo = 'Todas'; // filtro das últimas compras
 const ORDEM = ['inicio', 'despesas', 'receitas', 'aplicacoes', 'analise'];
 
 /* ---------- Nova compra ---------- */
+const semAcento = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** O débito é do Nubank: fica dentro do botão dele, junto com o crédito. */
+function escolhaBanco(banco) {
+  const nu = banco === 'Nubank' || banco === 'Débito';
+  const op = (valor, rotulo) => `<button type="button" class="${valor === banco ? 'on' : ''}" data-banco="${valor}">${rotulo}</button>`;
+  return `<div class="chips"><details class="opcao nu"><summary class="${nu ? 'on' : ''}">Nubank${nu ? ' · ' + (banco === 'Débito' ? 'Débito' : 'Crédito') : ''}</summary><div>${op('Débito', 'Débito')}${op('Nubank', 'Crédito')}</div></details>${CARTOES.filter(b => b !== 'Nubank').map(b => op(b, b)).join('')}</div>`;
+}
 function telaLancar() {
   nav.hidden = true;
   let banco = 'Nubank';
@@ -461,9 +474,10 @@ function telaLancar() {
     `<form id="f" novalidate>
      <label class="campo valor"><span class="peq">Valor</span><input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
      <label class="campo"><span class="peq">Descrição</span><input name="descricao" maxlength="80" autocomplete="off"></label>
+     <div class="chips sugestoes" id="sugestoes" hidden></div>
      <label class="campo"><span class="peq">Data</span><input name="data" type="date" value="${hojeLocal()}"></label>
      <label class="campo" id="parc"><span class="peq">Parcelas (o valor acima é o de cada parcela)</span><select name="parcelas">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i ? i + 1 + ' vezes' : 'À vista'}</option>`).join('')}</select></label>
-     <h3>Como pagou?</h3><div id="banco">${chips(BANCOS, banco, 'banco')}</div>
+     <h3>Como pagou?</h3><div id="banco">${escolhaBanco(banco)}</div>
      <label class="campo"><span class="peq">De quem é? (em branco, é seu)</span><input name="pessoa" maxlength="30" autocomplete="off"></label>
      <div class="card linha" id="previa"><span class="peq">Depois desta compra</span><strong id="depois"></strong></div>
      <div class="aviso erro" id="msg" hidden></div>
@@ -477,10 +491,24 @@ function telaLancar() {
     $('#previa').hidden = debito && !dados.conta;
     $('#depois').textContent = debito && dados.conta ? `${brl(dados.conta.saldo - v)} na conta` : `${Math.round((faturasDe(fat) + v) / (dados.config.teto || 1) * 100)}% do teto de ${nomeMes(fat)}`;
   };
-  f.oninput = () => { $('#msg').hidden = true; previa(); };
+  // nomes já usados, do mais recente para o mais antigo, para não digitar tudo de novo
+  const nomes = [...new Map(todas().slice().sort((a, b) => b.data.localeCompare(a.data))
+    .concat((dados.historico || []).slice().reverse().flatMap(h => (h.nubank || []).map(x => ({ descricao: x.nome }))))
+    .map(i => semParcela(String(i.descricao))).filter(Boolean).map(n => [semAcento(n), n])).values()];
+  const sugerir = () => {
+    const q = semAcento(f.descricao.value.trim());
+    const l = q ? nomes.filter(n => semAcento(n).includes(q) && semAcento(n) !== q).slice(0, 5) : [];
+    $('#sugestoes').hidden = !l.length;
+    $('#sugestoes').innerHTML = l.map(n => `<button type="button" data-nome="${esc(n)}">${esc(n)}</button>`).join('');
+  };
+  $('#sugestoes').onclick = e => {
+    const b = e.target.closest('[data-nome]'); if (!b) return;
+    f.descricao.value = b.dataset.nome; $('#msg').hidden = true; sugerir();
+  };
+  f.oninput = () => { $('#msg').hidden = true; sugerir(); previa(); };
   $('#banco').onclick = e => {
     const b = e.target.closest('[data-banco]'); if (!b) return;
-    banco = b.dataset.banco; $('#banco').innerHTML = chips(BANCOS, banco, 'banco'); previa();
+    banco = b.dataset.banco; $('#banco').innerHTML = escolhaBanco(banco); previa();
   };
   f.onsubmit = async e => {
     e.preventDefault();
@@ -618,16 +646,9 @@ function alinharSino() {
   sino.style.top = meio - (r.top + r.height / 2) + 'px';
 }
 
-/** O endereço da conversa fica só neste aparelho: o código do app é público. */
+/** Abre a lista de conversas do Claude: o endereço de cada uma muda e não vale guardar. */
 function abrirConversa() {
-  let url = ler('conversa');
-  if (!url) {
-    url = (prompt('Cole o endereço da conversa no Claude') || '').trim();
-    if (!url) return;
-    if (!url.startsWith('https://claude.ai/')) return alert('O endereço precisa começar com https://claude.ai/');
-    guardar('conversa', url);
-  }
-  window.open(url, '_blank', 'noopener');
+  window.open('https://claude.ai/code', '_blank', 'noopener');
 }
 
 function desenhar() {
@@ -659,6 +680,7 @@ document.addEventListener('click', e => {
   }
   else if ('lancar' in d) { aviso = ''; telaLancar(); }
   else if ('claude' in d) abrirConversa();
+  else if (d.tipo) { tipo = d.tipo; desenhar(); }
   else if ('saldo' in d) { aviso = ''; telaSaldo(); }
   else if (d.editar !== undefined) { aviso = ''; telaAplicacao(Number(d.editar)); }
   else if ('voltar' in d) desenhar();

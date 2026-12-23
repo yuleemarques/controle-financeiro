@@ -148,3 +148,21 @@ nav{position:fixed;z-index:5;left:14px;right:14px;bottom:calc(env(safe-area-inse
 .redondo{flex:none;width:40px;height:40px;padding:0;border-radius:50%;display:grid;place-items:center;color:var(--marrom)}
 .redondo.claude{color:#c28c62}
 .redondo svg{width:18px;height:18px}
+/* funil das últimas compras */
+.titulo{justify-content:space-between;align-items:center}
+.opcao.tipo{border:0}
+.opcao.tipo summary{min-height:0;gap:0;justify-content:center;margin:0 -2px 0 0!important}
+.opcao.tipo summary::after{display:none}
+.opcao.tipo[open] summary{background:var(--bege);color:var(--marrom)}
+.opcao.tipo div{top:calc(100% + 4px)}
+/* cartões da nova compra: todos numa linha */
+#banco .chips{flex-wrap:nowrap;justify-content:space-between;gap:5px}
+#banco .chips button{height:22px;min-height:0;padding:0 9px;font-size:11.5px;white-space:nowrap}
+.opcao.nu{border:0}
+.opcao.nu summary{height:22px;min-height:0;gap:6px;padding:0 9px;border-radius:20px;background:var(--cartao);font-size:11.5px;white-space:nowrap}
+.opcao.nu summary.on{background:var(--marrom);color:#fff}
+.opcao.nu summary::after{border-color:currentColor;width:4px;height:4px;margin:0 1px 2px 0}
+.opcao.nu[open] summary::after{margin-bottom:-2px}
+.opcao.nu div{left:0;right:auto;top:calc(100% + 4px);min-width:120px}
+.sugestoes{gap:6px;margin:-4px 0 12px}
+.sugestoes button{padding:5px 11px;font-size:12.5px;background:var(--bege);color:var(--marrom)}

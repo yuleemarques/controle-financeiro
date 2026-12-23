@@ -102,6 +102,7 @@ function adicionar_(item) {
       const aba = abaOuCria_(SHEET_OUTROS, ['Data', 'Descrição', 'Valor (R$)', 'Cartão', 'Pessoa']);
       const nova = aba.getLastRow() + 1;
       aba.getRange(nova, 1, 1, 5).setValues([[data, texto, valor, item.banco, resp]]);
+      if (item.banco !== 'Débito') lancarNaAba_(item.banco, texto, valor, item.data);
       if (item.banco === 'Débito') descontarDoSaldo_(valor, item.data);
       else try { verificarTeto(); } catch (err) { console.error(err); }
       return { ok: true, linha: nova };
@@ -109,12 +110,42 @@ function adicionar_(item) {
     sh.getRange(row, 1, 1, 4).setValues([[data, texto, valor, 'Manual']]);
     // pessoa digitada no app substitui a fórmula da coluna G só nesta linha
     if (resp) sh.getRange(row, 7).setValue(resp);
+    lancarNaAba_('Nubank', texto, valor, item.data);
     SpreadsheetApp.flush();
     // a compra já foi gravada: falha no e-mail não pode virar erro no app
     try { verificarTeto(); } catch (err) { console.error(err); }
     return { ok: true, linha: row };
   } finally {
     lock.releaseLock();
+  }
+}
+
+/**
+ * Se o mês da fatura já tem aba, a compra no crédito entra no bloco do cartão e o total dele é refeito.
+ * Sem aba (ou sem o cartão nela) não faz nada: o app monta o mês com os lançamentos.
+ */
+function lancarNaAba_(banco, descricao, valor, dataIso) {
+  try {
+    const d = new Date(dataIso + 'T12:00:00');
+    const fatura = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    const mes = fatura.getFullYear() + '-' + String(fatura.getMonth() + 1).padStart(2, '0');
+    const sh = SpreadsheetApp.getActive().getSheets().find(x => mesDaAba_(x.getName()) === mes);
+    if (!sh) return;
+    const v = sh.getRange(1, 1, Math.max(2, Math.min(sh.getLastRow(), 150)), 2).getDisplayValues();
+    // na planilha o cartão do Mercado Pago se chama "C. Mercado Livre"
+    const nomes = banco === 'Mercado Pago' ? ['mercado pago', 'mercado livre'] : [banco.toLowerCase()];
+    const cab = v.findIndex(r => r[0] && /^C\./i.test(r[1]) && nomes.indexOf(r[1].replace(/^C\.\s*/i, '').trim().toLowerCase()) >= 0);
+    if (cab < 0) return;
+    let fim = cab;
+    while (v[fim + 1] && !v[fim + 1][0] && v[fim + 1][1]) fim++;
+    const parcela = descricao.match(/\s*-?\s*(?:parcela\s*)?(\d+\/\d+)\s*$/i);
+    const nome = parcela ? descricao.slice(0, parcela.index) : descricao;
+    sh.insertRowAfter(fim + 1);
+    sh.getRange(fim + 2, 2, 1, 3).setValues([[nome, valor, parcela ? "'" + parcela[1] : '']]);
+    sh.getRange(cab + 1, 3).setFormula('=SUM(C' + (cab + 2) + ':C' + (fim + 2) + ')');
+  } catch (err) {
+    // a compra já foi gravada nos lançamentos: isso não pode virar erro no app
+    console.error(err);
   }
 }
 
