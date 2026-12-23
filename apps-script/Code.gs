@@ -66,6 +66,7 @@ function doPost(e) {
   if (body.action === 'ping') return json_({ ok: true });
   if (body.action === 'list') return json_({ ok: true, data: Object.assign(lerTudo_(), { historico: lerHistorico_() }) });
   if (body.action === 'add') return json_(adicionar_(body.item));
+  if (body.action === 'editar') return json_(comTrava_(() => editar_(body.item)));
   if (body.action === 'pagar') return json_(comTrava_(() => pagar_(body.item)));
   if (body.action === 'saldo') return json_(comTrava_(() => salvarSaldo_(body.valor)));
   if (body.action === 'aplicacao') return json_(comTrava_(() => salvarAplicacao_(body.item)));
@@ -147,6 +148,51 @@ function lancarNaAba_(banco, descricao, valor, dataIso) {
     // a compra já foi gravada nos lançamentos: isso não pode virar erro no app
     console.error(err);
   }
+}
+
+/* ---------- Ajuste de valores ---------- */
+
+/** Troca o valor de uma conta, compra do cartão ou receita na aba do mês. */
+function editar_(item) {
+  const mes = String((item && item.mes) || ''), nome = String((item && item.nome) || ''), linha = Number(item && item.linha) || 0;
+  const receita = !!item && item.tipo === 'receita';
+  const valor = Math.round(Number(item && item.valor) * 100) / 100;
+  if (!/^\d{4}-\d{2}$/.test(mes) || !nome || linha < 1 || !item || item.valor === '' || item.valor === null || !isFinite(valor) || valor < 0) return { ok: false, error: 'dados_invalidos' };
+  const ss = SpreadsheetApp.getActive();
+  const sh = ss.getSheets().find(x => mesDaAba_(x.getName()) === mes);
+  // confere o nome para não mudar a linha errada se a aba tiver sido mexida
+  if (!sh || String(sh.getRange(linha, receita ? 7 : 2).getValue()).trim() !== nome) return { ok: false, error: 'linha_mudou' };
+  const celula = sh.getRange(linha, receita ? 9 : 3);
+  const dif = Math.round((valor - (Number(celula.getValue()) || 0)) * 100) / 100;
+  celula.setValue(valor);
+  if (!dif) return { ok: true };
+  // totais digitados à mão acompanham a diferença; os que são fórmula se refazem sozinhos
+  const somar = (l, c, d) => {
+    const x = sh.getRange(l, c);
+    if (!x.getFormula()) x.setValue(Math.round(((Number(x.getValue()) || 0) + d) * 100) / 100);
+  };
+  if (receita) { somar(2, 8, dif); somar(2, 10, dif); return { ok: true }; }
+  let cab = linha;
+  while (cab > 1 && !String(sh.getRange(cab, 1).getValue())) cab--;
+  if (cab !== linha && /^C\./i.test(String(sh.getRange(cab, 2).getValue()))) somar(cab, 3, dif);
+  somar(2, 9, dif);
+  somar(2, 10, -dif);
+  if (cab === linha) ajustarPagamento_(ss, mes, nome, valor);
+  return { ok: true };
+}
+
+/** Conta já paga pelo app: corrige o registro e o que saiu do saldo. */
+function ajustarPagamento_(ss, mes, nome, valor) {
+  const registro = lerPagamentos_(ss).find(r => r.mes === mes && r.nome === nome);
+  if (!registro) return;
+  const aba = ss.getSheetByName(SHEET_PAG);
+  aba.getRange(registro.linha, 3).setValue(valor);
+  if (!registro.descontado) return;
+  aba.getRange(registro.linha, 5).setValue(valor);
+  const conta = ss.getSheetByName(SHEET_CONTA);
+  if (!conta || conta.getLastRow() < 2) return;
+  const saldo = conta.getRange(2, 1, 1, 2).getValues()[0];
+  if (registro.em >= saldo[1]) conta.getRange(2, 1).setValue(Math.round((Number(saldo[0]) + registro.descontado - valor) * 100) / 100);
 }
 
 /* ---------- Saldo e aplicações ---------- */
@@ -365,24 +411,28 @@ function lerAbaMes_(sh, mes) {
     mes: mes, receitas: [], despesas: [], nubank: [], nubankTotal: 0,
     terceiros: num(v[1][6]), totalReceitas: num(v[1][7]), totalDespesas: num(v[1][8]), saldo: num(v[1][9]),
   };
-  let grupo = '', noNubank = false, fimDespesas = false, emReceitas = false;
+  let grupo = '', cartao = null, fimDespesas = false, emReceitas = false;
   t.forEach((r, i) => {
     // receitas: colunas G (nome), I (valor) e J (parcela), abaixo do título RECEBIMENTOS
     if (r[6] === 'RECEBIMENTOS') emReceitas = true;
-    else if (emReceitas && r[6] && num(v[i][8])) res.receitas.push({ nome: r[6], valor: num(v[i][8]), parcela: r[9] });
+    // valor zerado continua aparecendo, para poder ser ajustado pelo app
+    else if (emReceitas && r[6] && typeof v[i][8] === 'number') res.receitas.push({ linha: i + 1, nome: r[6], valor: v[i][8], parcela: r[9] });
 
     // despesas: colunas A (situação), B (nome), C (valor), D (parcela) e E (banco)
     if (/^RECEBIMENTO TERCEIROS/.test(r[0])) fimDespesas = true;
     if (fimDespesas) return;
-    if (/^DESPESAS/.test(r[0])) { grupo = /FIXAS/.test(r[0]) ? 'Fixas' : 'Variáveis'; noNubank = false; return; }
+    if (/^DESPESAS/.test(r[0])) { grupo = /FIXAS/.test(r[0]) ? 'Fixas' : 'Variáveis'; cartao = null; return; }
     if (r[0] === 'SITUAÇÃO' || r[0] === 'PAGO' || !r[1]) return;
     const linha = { linha: i + 1, nome: r[1], valor: num(v[i][2]), parcela: r[3], banco: r[4] };
     if (r[0]) {
-      noNubank = /^C\.\s*Nubank/i.test(r[1]);
-      if (noNubank) res.nubankTotal = linha.valor;
-      if (linha.valor) res.despesas.push(Object.assign(linha, { grupo: grupo, pago: r[0] === '🟢' || r[0] === 'TRUE' }));
-    } else if (noNubank && linha.valor) {
-      res.nubank.push(linha);
+      const ehCartao = /^C\./i.test(r[1]);
+      cartao = ehCartao ? linha : null;
+      if (/^C\.\s*Nubank/i.test(r[1])) res.nubankTotal = linha.valor;
+      // cartão zerado some; conta zerada fica, para o valor poder ser digitado
+      if (linha.valor || !ehCartao) res.despesas.push(Object.assign(linha, { grupo: grupo, pago: r[0] === '🟢' || r[0] === 'TRUE' }));
+    } else if (cartao && linha.valor) {
+      (cartao.itens = cartao.itens || []).push(linha);
+      if (/^C\.\s*Nubank/i.test(cartao.nome)) res.nubank.push(linha);
     }
   });
   return res;
