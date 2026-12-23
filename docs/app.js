@@ -341,7 +341,7 @@ const TELAS = {
        <div class="linha peq"><span>${Math.round(s.uso * 100)}% do teto de ${brl(c.teto)}</span><span>${gasto <= c.teto ? 'restam ' + brl(c.teto - gasto) : 'passou ' + brl(gasto - c.teto)}</span></div></div>
        <div class="duas"><div class="card"><div class="peq">Previsão das faturas</div><div class="medio">${brl(projecao(f) + gasto - total(f))}</div><div class="peq">no ritmo atual</div></div>
        <div class="card"><div class="peq">Parcelado em ${nomeMes(prox)}</div><div class="medio">${brl(soma(jaProx, v => v))}</div><div class="peq">${jaProx.length} parcela(s)</div></div></div>
-       <h3 class="com-mais">Últimas compras<span class="botoes"><button type="button" class="lancar claude" data-claude aria-label="Abrir a conversa no Claude">${svg('claude')}</button><button type="button" class="lancar" data-lancar aria-label="Nova compra">${svg('mais')}</button></span></h3>` + lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) }))).sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
+       <h3>Últimas compras</h3>` + lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) }))).sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
   },
 
   despesas() {
@@ -600,19 +600,22 @@ async function atualizar() {
   if (!nav.hidden) desenhar();
 }
 
-/** Sem barra embaixo: os pontinhos ao lado do título dizem em qual tela está (e também aceitam toque). */
-function porPontos() {
-  const t = $('#tela .topo'), h = t.querySelector('h2'), sino = t.querySelector('[data-avisos]'), p = document.createElement('div');
-  p.className = 'pontos';
-  p.innerHTML = ORDEM.map(n => `<button type="button" class="${n === aba ? 'on' : ''}" data-aba="${n}" aria-label="${n === 'aplicacoes' ? 'aplicações' : n}"></button>`).join('');
-  t.insertBefore(p, sino);
-  // pontinhos e sininho ficam no meio das letras do título, mesmo com a gotinha deixando a linha mais alta
+/** Barra flutuante embaixo: as abas, a conversa no Claude e a nova compra. */
+function desenharBarra() {
+  nav.innerHTML = `<div class="pill vidro">${ORDEM.map(n => `<button type="button" class="${n === aba ? 'on' : ''}" data-aba="${n}" aria-label="${n === 'aplicacoes' ? 'aplicações' : n}">${svg(n)}</button>`).join('')}</div>
+    <button type="button" class="redondo vidro claude" data-claude aria-label="Abrir a conversa no Claude">${svg('claude')}</button><button type="button" class="redondo vidro" data-lancar aria-label="Nova compra">${svg('mais')}</button>`;
+}
+/** O sininho fica no meio das letras do título, mesmo com a gotinha deixando a linha mais alta. */
+function alinharSino() {
+  const t = $('#tela .topo'), h = t.querySelector('h2'), sino = t.querySelector('[data-avisos]');
+  if (!sino) return;
   const m = document.createElement('i');
   m.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
   (h.querySelector('span') || h).appendChild(m);
   const meio = m.getBoundingClientRect().top - parseFloat(getComputedStyle(h).fontSize) * 0.36;
   m.remove();
-  [p, sino].forEach(e => { if (!e) return; const r = e.getBoundingClientRect(); e.style.top = meio - (r.top + r.height / 2) + 'px'; });
+  const r = sino.getBoundingClientRect();
+  sino.style.top = meio - (r.top + r.height / 2) + 'px';
 }
 
 /** O endereço da conversa fica só neste aparelho: o código do app é público. */
@@ -635,7 +638,8 @@ function desenhar() {
   nav.hidden = false;
   const m = $('.meses'), on = m && m.querySelector('.on');
   if (on) m.scrollLeft = on.offsetLeft - m.offsetLeft - (m.clientWidth - on.clientWidth) / 2;
-  porPontos();
+  desenharBarra();
+  alinharSino();
 }
 
 document.addEventListener('click', e => {
@@ -674,7 +678,7 @@ function trocarPagina(passo) {
 }
 // tocar no canto direito avança e no esquerdo volta; o que é clicável continua valendo
 document.addEventListener('click', e => {
-  if (nav.hidden || !acesso || e.target.closest('button, a, input, select, textarea, label, summary, .meses, .filtros')) return;
+  if (nav.hidden || !acesso || e.target.closest('button, a, input, select, textarea, label, summary, nav, .meses, .filtros')) return;
   if (document.querySelector('.opcao[open]')) return;
   if (e.clientX > innerWidth - 40) trocarPagina(1);
   else if (e.clientX < 40) trocarPagina(-1);
