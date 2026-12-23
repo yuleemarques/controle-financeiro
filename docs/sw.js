@@ -1,5 +1,5 @@
 // Sempre tenta a versão nova; sem internet, usa a cópia guardada. Não guarda dados da planilha.
-const CACHE = 'financas-v8';
+const CACHE = 'financas-v9';
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png'])).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(clients.claim()));
 self.addEventListener('fetch', e => {
