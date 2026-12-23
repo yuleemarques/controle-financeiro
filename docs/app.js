@@ -31,9 +31,11 @@ let acesso = ler('acesso');
 let dados = ler('dados');
 const semFiltro = () => ({ categoria: 'Todas', status: 'Todas', pessoa: 'Todas', busca: '', pbanco: 'Todos', ppessoa: 'Todas' });
 let filtro = semFiltro(), resultado = () => '', filtrosAbertos = false;
+let desenharAbertas = () => {};
 // cada aba conta só os filtros dela
-const CHAVES = { despesas: ['categoria', 'status', 'pessoa', 'busca'], parcelas: ['pbanco', 'ppessoa'] };
-const botaoFunil = () => { const n = CHAVES[aba].filter(k => filtro[k] !== semFiltro()[k]).length; return `${svg('funil')}${n ? `<b class="num">${n}</b>` : ''}`; };
+const CHAVES = { despesas: ['categoria', 'status', 'pessoa', 'busca'] };
+let filtrosParc = false;
+const botaoFunil = (chaves = CHAVES[aba]) => { const n = chaves.filter(k => filtro[k] !== semFiltro()[k]).length; return `${svg('funil')}${n ? `<b class="num">${n}</b>` : ''}`; };
 const funil = () => `<button class="funil" data-funil aria-label="Filtrar" aria-expanded="${filtrosAbertos}">${botaoFunil()}</button>`;
 // lista própria: a do sistema não segue o visual do app
 const opcoes = (rotulo, chave, lista) => `<details class="opcao" name="filtro"><summary><span class="rotulo">${rotulo}</span><span class="valor">${esc(filtro[chave])}</span></summary><div>${lista.map(o => `<button type="button" class="${o === filtro[chave] ? 'on' : ''}" data-op="${chave}" data-valor="${esc(o)}">${esc(o)}</button>`).join('')}</div></details>`;
@@ -127,6 +129,26 @@ const abaDoMes = f => (dados.historico || []).find(h => h.mes === f);
 const linhaValor = (rotulo, v, classe) => `<div class="linha sub"><span>${rotulo}</span><strong class="${classe || ''}">${brl(v)}</strong></div>`;
 // cards da Análise que abrem e fecham; o aparelho lembra quais ficaram fechados
 const bloco = (chave, titulo, corpo, extra) => `<details class="card bloco" data-bloco="${chave}"${(ler('fechados') || []).includes(chave) ? '' : ' open'}><summary class="linha cabeca"><span class="peq">${titulo}</span>${extra || ''}</summary>${corpo}</details>`;
+function blocoParcelas() {
+  const f = aberta();
+  const l = series(todas()).map(s => {
+    // pagas até a fatura aberta: a linha mais recente mais os meses que já passaram
+    const atual = Math.min(s.totalParcelas, s.parcelaAtual + Math.max(0, idx(f) - idx(s.fatura)));
+    return { s, atual, resta: s.totalParcelas - atual, fim: deIdx(idx(s.fatura) + s.totalParcelas - s.parcelaAtual) };
+  }).filter(x => x.fim >= f).sort((a, b) => b.resta - a.resta);
+  const bancoDe = x => x.s.banco || 'Nubank';
+  const bancos = [...new Set(l.map(bancoDe))], pessoas = [...new Set(l.map(x => x.s.responsavel))];
+  if (!bancos.includes(filtro.pbanco)) filtro.pbanco = 'Todos';
+  if (!pessoas.includes(filtro.ppessoa)) filtro.ppessoa = 'Todas';
+  const vistas = l.filter(x => (filtro.pbanco === 'Todos' || bancoDe(x) === filtro.pbanco) && (filtro.ppessoa === 'Todas' || x.s.responsavel === filtro.ppessoa));
+  const falta = soma(vistas, x => x.resta * x.s.valor), ultima = vistas.map(x => x.fim).sort().pop();
+  if (!l.length) return '';
+  return bloco('parc-despesas', 'Parcelas dos cartões', `<div class="grande">${brl(falta)}</div>
+    <div class="linha rodape"><span class="peq">Falta depois da fatura de ${nomeMes(f)}${ultima ? ` · última em ${nomeMes(ultima)} de ${ultima.slice(0, 4)}` : ''}</span><button class="funil" data-funil="parc" aria-label="Filtrar parcelas" aria-expanded="${filtrosParc}">${botaoFunil(['pbanco', 'ppessoa'])}</button></div>
+    <div class="filtros"${filtrosParc ? '' : ' hidden'}>${opcoes('Cartão ou banco', 'pbanco', ['Todos', ...bancos])}${opcoes('Pessoa', 'ppessoa', ['Todas', ...pessoas])}</div>` +
+    vistas.map(x => `<div class="parcela"><div class="linha"><strong>${esc(semParcela(x.s.descricao))}</strong><span class="selo">${x.atual}/${x.s.totalParcelas}</span></div>${barra(x.atual / x.s.totalParcelas * 100)}<div class="linha peq"><span>${brl(x.s.valor)} por mês · ${esc(x.s.banco || 'Nubank')} · ${esc(x.s.responsavel)}</span><span>${x.resta ? 'faltam ' + x.resta : 'última'}</span></div></div>`).join(''));
+}
+
 /** Contas parceladas da aba do mês atual (financiamento etc.), fora os cartões. */
 function contasParceladas() {
   const h = abaDoMes(hojeLocal().slice(0, 7));
@@ -354,7 +376,9 @@ const TELAS = {
       if (!itens.length) return linhaSimples(d, [cat(d), situacaoDe(d)].join(' · '), '', bolinha(d));
       return `<details class="card cartao"><summary class="linha">${bolinha(d)}<div><strong>${esc(nomeTela(d.nome))}</strong><div class="peq">${esc([cat(d), situacaoDe(d), itens.length + ' itens, toque para ver'].filter(Boolean).join(' · '))}</div></div><strong>${brl(d.valor)}</strong></summary>${itens.map(x => `<div class="linha sub"><span>${esc(x.nome)} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`;
     };
-    const bloco = g => { const l = linhas.filter(d => d.grupo === g); return l.length ? `<h3>Despesas ${g.toLowerCase()}</h3>` + l.map(linha).join('') : ''; };
+    const bloco = g => { const l = linhas.filter(d => d.grupo === g && pagoDe(d)); return l.length ? `<h3>Despesas ${g.toLowerCase()}</h3>` + l.map(linha).join('') : ''; };
+    const semFiltros = () => !filtro.busca.trim() && filtro.categoria === 'Todas' && filtro.status === 'Todas' && filtro.pessoa === 'Todas';
+    const emAberto = () => { const l = semFiltros() ? linhas.filter(d => !pagoDe(d)) : []; return l.length ? '<h3>Em aberto</h3>' + l.map(linha).join('') : ''; };
     // quem é de cada compra só existe no que foi lançado (app e aba Lançamentos)
     const lancamentos = lancado.map(i => ({ ...i, banco: 'Nubank' })).concat(doMes, h ? [] : futuras);
     const pessoas = [...new Set(lancamentos.map(i => i.responsavel).filter(Boolean))];
@@ -367,6 +391,7 @@ const TELAS = {
       return (itens.length ? itens : [d]).map(x => ({ nome: x.nome, valor: x.valor, parcela: x.parcela, categoria: cat(d), pago: pagoDe(d), info: situacaoDe(d), conta: itens.length ? null : d }));
     });
     const categorias = () => porCategoria.map(([n, v]) => `<details class="banco"><summary class="linha sub"><span>${esc(n)}</span><strong style="color:color-mix(in srgb,${corDe(n)} 82%,#3c322c)">${brl(v)}</strong></summary>${emItens().filter(x => x.categoria === n).map(x => `<div class="linha sub item-banco"><span>${esc(nomeTela(x.nome))} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`).join('');
+    desenharAbertas = () => { $('#abertas').innerHTML = emAberto(); };
     resultado = () => {
       const q = filtro.busca.trim().toLowerCase();
       if (!q && filtro.categoria === 'Todas' && filtro.status === 'Todas' && filtro.pessoa === 'Todas') {
@@ -390,28 +415,8 @@ const TELAS = {
       (pessoas.length > 1 ? opcoes('Pessoa', 'pessoa', ['Todas', ...pessoas]) : '') + '</div>';
     return topo('Despesas') + seletorMes(meses, mesCaixa, 'caixa') +
       `<div class="card"><div class="peq">Total de despesas</div><div class="grande">${brl(total)}</div><div class="peq resumo">${[h ? `Saldo ${brl(h.saldo)}` : '', `Pago ${brl(soma(linhas.filter(pagoDe), d => d.valor))}`, `Falta ${brl(soma(linhas.filter(d => !pagoDe(d)), d => d.valor))}`].filter(Boolean).map(t => `<span>${t}</span>`).join('<i>·</i>')}</div>${h ? '' : '<div class="peq">Mês sem aba na planilha: fixas previstas e o que foi lançado.</div>'}</div>
-       <div class="card"><div class="linha cabeca"><span class="peq">Por categoria</span>${funil()}</div>${filtros}${categorias()}</div>` +
-      `<div id="res">${resultado()}</div>`;
-  },
-
-  parcelas() {
-    const f = aberta();
-    const l = series(todas()).map(s => {
-      // pagas até a fatura aberta: a linha mais recente mais os meses que já passaram
-      const atual = Math.min(s.totalParcelas, s.parcelaAtual + Math.max(0, idx(f) - idx(s.fatura)));
-      return { s, atual, resta: s.totalParcelas - atual, fim: deIdx(idx(s.fatura) + s.totalParcelas - s.parcelaAtual) };
-    }).filter(x => x.fim >= f).sort((a, b) => b.resta - a.resta);
-    const bancoDe = x => x.s.banco || 'Nubank';
-    const bancos = [...new Set(l.map(bancoDe))], pessoas = [...new Set(l.map(x => x.s.responsavel))];
-    if (!bancos.includes(filtro.pbanco)) filtro.pbanco = 'Todos';
-    if (!pessoas.includes(filtro.ppessoa)) filtro.ppessoa = 'Todas';
-    const vistas = l.filter(x => (filtro.pbanco === 'Todos' || bancoDe(x) === filtro.pbanco) && (filtro.ppessoa === 'Todas' || x.s.responsavel === filtro.ppessoa));
-    const falta = soma(vistas, x => x.resta * x.s.valor), ultima = vistas.map(x => x.fim).sort().pop();
-    return topo('Parcelas') +
-      `<div class="card"><div class="peq">Falta pagar depois da fatura de ${nomeMes(f)}</div><div class="grande">${brl(falta)}</div>
-       <div class="linha rodape"><span class="peq">${ultima ? `Última parcela em ${nomeMes(ultima)} de ${ultima.slice(0, 4)}` : 'Nenhuma parcela em aberto'}</span>${funil()}</div>
-       <div class="filtros"${filtrosAbertos ? '' : ' hidden'}>${opcoes('Cartão ou banco', 'pbanco', ['Todos', ...bancos])}${opcoes('Pessoa', 'ppessoa', ['Todas', ...pessoas])}</div></div>` +
-      vistas.map(x => `<div class="card"><div class="linha"><strong style="font-weight:500">${esc(semParcela(x.s.descricao))}</strong><span class="selo">${x.atual}/${x.s.totalParcelas}</span></div>${barra(x.atual / x.s.totalParcelas * 100)}<div class="linha peq"><span>${brl(x.s.valor)} por mês · ${esc(x.s.banco || 'Nubank')} · ${esc(x.s.responsavel)}</span><span>${x.resta ? 'faltam ' + x.resta : 'última'}</span></div></div>`).join('');
+       <div id="abertas">${emAberto()}</div><div class="card"><div class="linha cabeca"><span class="peq">Por categoria</span>${funil()}</div>${filtros}${categorias()}</div>` +
+      `<div id="res">${resultado()}</div>` + blocoParcelas();
   },
 
   receitas() {
@@ -445,7 +450,7 @@ const TELAS = {
   },
 };
 
-const ORDEM = ['inicio', 'despesas', 'parcelas', 'receitas', 'aplicacoes', 'analise'];
+const ORDEM = ['inicio', 'despesas', 'receitas', 'aplicacoes', 'analise'];
 
 /* ---------- Nova compra ---------- */
 function telaLancar() {
@@ -631,9 +636,9 @@ document.addEventListener('click', e => {
   else if (d.pagar !== undefined) { e.preventDefault(); pagar(d.pagar, Number(d.linha)); }
   else if (d.op) { filtro[d.op] = d.valor; desenhar(); }
   else if ('funil' in d) {
-    filtrosAbertos = !filtrosAbertos;
-    $('.filtros').hidden = !filtrosAbertos;
-    b.setAttribute('aria-expanded', filtrosAbertos);
+    const parc = d.funil === 'parc', aberto = parc ? (filtrosParc = !filtrosParc) : (filtrosAbertos = !filtrosAbertos);
+    b.closest('.card').querySelector('.filtros').hidden = !aberto;
+    b.setAttribute('aria-expanded', aberto);
   }
   else if ('lancar' in d) { aviso = ''; telaLancar(); }
   else if ('saldo' in d) { aviso = ''; telaSaldo(); }
@@ -647,6 +652,18 @@ document.addEventListener('toggle', e => {
   if (!chave) return;
   const f = (ler('fechados') || []).filter(k => k !== chave);
   guardar('fechados', e.target.open ? f : f.concat(chave));
+}, true);
+function trocarPagina(passo) {
+  const nova = ORDEM[ORDEM.indexOf(aba) + passo];
+  if (!nova) return;
+  aba = nova; aviso = ''; filtrosAbertos = false; desenhar(); scrollTo(0, 0);
+}
+// tocar no canto direito avança e no esquerdo volta; o que é clicável continua valendo
+document.addEventListener('click', e => {
+  if (nav.hidden || !acesso || e.target.closest('button, a, input, select, textarea, label, summary, .meses, .filtros')) return;
+  if (document.querySelector('.opcao[open]')) return;
+  if (e.clientX > innerWidth - 40) trocarPagina(1);
+  else if (e.clientX < 40) trocarPagina(-1);
 }, true);
 /* Arrastar o dedo para os lados troca de página. */
 let toque = null;
@@ -668,9 +685,7 @@ document.addEventListener('touchend', e => {
   const dx = e.changedTouches[0].clientX - toque[0], dy = e.changedTouches[0].clientY - toque[1];
   toque = null;
   if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-  const nova = ORDEM[ORDEM.indexOf(aba) + (dx < 0 ? 1 : -1)];
-  if (!nova) return;
-  aba = nova; aviso = ''; filtrosAbertos = false; desenhar(); scrollTo(0, 0);
+  trocarPagina(dx < 0 ? 1 : -1);
 }, { passive: true });
 
 // só a lista muda ao filtrar, para o teclado e o painel não fecharem
@@ -679,6 +694,8 @@ document.addEventListener('input', e => {
   filtro.busca = e.target.value;
   $('.funil').innerHTML = botaoFunil();
   $('#res').innerHTML = resultado();
+  if (e.target.value.trim()) $('#abertas').innerHTML = '';
+  else desenharAbertas();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && acesso && dados) atualizar(); });
 

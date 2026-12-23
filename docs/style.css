@@ -88,10 +88,12 @@ details[open] summary{margin-bottom:8px}
 .vazio{text-align:center;color:var(--suave);padding:24px 0}
 .link{color:var(--marrom);text-decoration:underline;padding:10px;display:block;margin:6px auto 0}
 nav{display:none}
-.pontos{display:flex;gap:5px;margin-left:auto;align-self:center;position:relative}
-.pontos button{position:relative;width:6px;height:6px;padding:0;border-radius:3px;background:#d8cdc2}
-.pontos button.on{width:16px;background:var(--marrom)}
-.pontos button::before{content:'';position:absolute;inset:-14px -2.5px}
+.pontos{display:flex;gap:4px;margin-left:auto;align-self:center;position:relative}
+/* sem sininho, guarda o lugar dele para os pontinhos não mudarem de posição */
+.pontos:last-child{margin-right:40px}
+.pontos button{position:relative;width:4px;height:4px;padding:0;border-radius:2px;background:#e0d7cd}
+.pontos button.on{width:10px;background:#b9a797}
+.pontos button::before{content:'';position:absolute;inset:-14px -2px}
 .topo .bola[data-avisos]{width:30px;height:30px}
 .topo .bola[data-avisos]::before{content:'';position:absolute;inset:-7px}
 .topo .bola[data-avisos] svg{width:16px;height:16px}
@@ -125,6 +127,9 @@ svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 .bloco:not([open])>summary{margin-bottom:-4px!important}
 .gotinha{width:42px;height:42px;fill:none;stroke:none;stroke-linecap:round;flex:none;margin-bottom:-3px;position:relative;top:6px}
 h2:has(.gotinha){display:flex;align-items:baseline;gap:14px}
+/* todos os títulos ficam na mesma altura do "Olá, Yu": um espaço invisível do tamanho da gotinha */
+.topo h2{display:flex;align-items:baseline;gap:14px}
+.topo h2:not(:has(.gotinha))::after{content:'';width:0;height:42px;margin-bottom:-3px}
 .olhos{transform-box:fill-box;transform-origin:center;animation:piscar 4s infinite}
 @keyframes piscar{0%,92%,100%{transform:scaleY(1)}96%{transform:scaleY(.1)}}
 .vapor{opacity:0;animation:vapor 3.6s ease-in-out infinite}
@@ -141,3 +146,5 @@ html,body{overscroll-behavior:none}
 .cartao summary:has(.marca)>div{flex:1;min-width:0}
 .resumo{display:flex;flex-wrap:wrap;gap:0 5px;font-size:11.5px;white-space:nowrap}
 .resumo i{font-style:normal}
+.parcela{border-top:1px solid var(--cinza);padding-top:10px;margin-top:10px}
+.parcela strong{font-weight:500}
