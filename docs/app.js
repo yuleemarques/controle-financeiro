@@ -11,6 +11,7 @@ const ICONES = {
   analise: '<path d="M12 3a9 9 0 1 0 9 9h-9z M15 3.500a9 9 0 0 1 5.500 5.500H15z"/>',
   receitas: '<path d="M12 19V5 M6 11l6-6 6 6 M5 21h14"/>',
   mais: '<path d="M12 5v14 M5 12h14"/>',
+  claude: '<path d="M12 3v18 M3 12h18 M5.600 5.600l12.800 12.800 M18.400 5.600L5.600 18.400"/>',
   sino: '<path d="M6 17V11a6 6 0 0 1 12 0v6z M4 17h16 M10 20.500h4"/>',
   aplicacoes: '<path d="M4 17l6-6 4 4 6-7 M15 8h5v5"/>',
   funil: '<path d="M4 5h16l-6 7.500V19l-4 -2v-4.500z"/>',
@@ -340,7 +341,7 @@ const TELAS = {
        <div class="linha peq"><span>${Math.round(s.uso * 100)}% do teto de ${brl(c.teto)}</span><span>${gasto <= c.teto ? 'restam ' + brl(c.teto - gasto) : 'passou ' + brl(gasto - c.teto)}</span></div></div>
        <div class="duas"><div class="card"><div class="peq">Previsão das faturas</div><div class="medio">${brl(projecao(f) + gasto - total(f))}</div><div class="peq">no ritmo atual</div></div>
        <div class="card"><div class="peq">Parcelado em ${nomeMes(prox)}</div><div class="medio">${brl(soma(jaProx, v => v))}</div><div class="peq">${jaProx.length} parcela(s)</div></div></div>
-       <h3 class="com-mais">Últimas compras<button type="button" class="lancar" data-lancar aria-label="Nova compra">${svg('mais')}</button></h3>` + lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) }))).sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
+       <h3 class="com-mais">Últimas compras<span class="botoes"><button type="button" class="lancar claude" data-claude aria-label="Abrir a conversa no Claude">${svg('claude')}</button><button type="button" class="lancar" data-lancar aria-label="Nova compra">${svg('mais')}</button></span></h3>` + lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) }))).sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
   },
 
   despesas() {
@@ -614,6 +615,18 @@ function porPontos() {
   [p, sino].forEach(e => { if (!e) return; const r = e.getBoundingClientRect(); e.style.top = meio - (r.top + r.height / 2) + 'px'; });
 }
 
+/** O endereço da conversa fica só neste aparelho: o código do app é público. */
+function abrirConversa() {
+  let url = ler('conversa');
+  if (!url) {
+    url = (prompt('Cole o endereço da conversa no Claude') || '').trim();
+    if (!url) return;
+    if (!url.startsWith('https://claude.ai/')) return alert('O endereço precisa começar com https://claude.ai/');
+    guardar('conversa', url);
+  }
+  window.open(url, '_blank', 'noopener');
+}
+
 function desenhar() {
   if (!acesso || !dados) return telaAcesso();
   if (!mes) mes = aberta();
@@ -641,6 +654,7 @@ document.addEventListener('click', e => {
     b.setAttribute('aria-expanded', aberto);
   }
   else if ('lancar' in d) { aviso = ''; telaLancar(); }
+  else if ('claude' in d) abrirConversa();
   else if ('saldo' in d) { aviso = ''; telaSaldo(); }
   else if (d.editar !== undefined) { aviso = ''; telaAplicacao(Number(d.editar)); }
   else if ('voltar' in d) desenhar();
