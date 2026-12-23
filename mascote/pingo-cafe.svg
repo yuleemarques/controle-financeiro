@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="420" fill="none" stroke-linecap="round" viewBox="-20 -21 42 42">
+<path d="M-5 -20C0 -11 9 -3 9 6C9 14 3 19 -5 19C-13 19 -19 14 -19 6C-19 -3 -10 -11 -5 -20Z" fill="#fdfaf4"/><path d="M-5 19C3 19 9 14 9 6C9 1 6 -4 3 -8C5 -2 6 3 5 8C4 15 0 18 -5 19Z" fill="#e9dfcf"/><path d="M-10 -8C-13 -4 -15.5 0 -15.5 4" stroke="#fff" stroke-width="2.5"/>
+<g class="olhos" fill="#5a483c"><circle cx="-10" cy="5" r="1.5"/><circle cx="-1" cy="5" r="1.5"/></g><path d="M-8.2 10q2.7 2.6 5.4 0" stroke="#5a483c" stroke-width="1.1"/>
+<path d="M11 10.5C6 9.5 5.5 16 11.5 15.5" stroke="#b9825a" stroke-width="1.4"/><path d="M11 8.5h10v4.5c0 3.5-2 5.5-5 5.5s-5-2-5-5.5z" fill="#c28c62"/><ellipse cx="16" cy="8.7" rx="4" ry="1" fill="#6b4632"/><ellipse cx="8" cy="12.5" rx="3" ry="2.3" fill="#fdfaf4" stroke="#ddcfba" stroke-width=".6"/>
+<g stroke="#bcaa9a" stroke-width=".7"><path class="vapor" d="M15 5C13.5 3 17 1.5 15.5 -1C14.5 -2.5 15.5 -4 16 -5"/><path class="vapor v2" d="M17.5 5C19 3 16 1 18 -1.5C19 -3 18 -4 17.5 -5.5"/></g></svg>
