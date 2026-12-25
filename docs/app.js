@@ -8,7 +8,6 @@ const ICONES = {
   inicio: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',
   despesas: '<path d="M5 7h13a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10v3 M16 13.500h.01"/>',
   parcelas: '<path d="M4 7h16 M4 12h11 M4 17h7"/>',
-  analise: '<path d="M12 3a9 9 0 1 0 9 9h-9z M15 3.500a9 9 0 0 1 5.500 5.500H15z"/>',
   receitas: '<path d="M12 19V5 M6 11l6-6 6 6 M5 21h14"/>',
   mais: '<path d="M12 5v14 M5 12h14"/>',
   claude: '<path d="M12 3v18 M3 12h18 M5.600 5.600l12.800 12.800 M18.400 5.600L5.600 18.400"/>',
@@ -146,55 +145,6 @@ function blocoParcelas() {
     vistas.map(x => `<div class="parcela"><div class="linha"><strong>${esc(semParcela(x.s.descricao))}</strong><span class="selo">${x.atual}/${x.s.totalParcelas}</span></div>${barra(x.atual / x.s.totalParcelas * 100)}<div class="linha peq"><span>${brl(x.s.valor)} por mês · ${esc(x.s.banco || 'Nubank')} · ${esc(x.s.responsavel)}</span><span>${x.resta ? 'faltam ' + x.resta : 'última'}</span></div></div>`).join(''));
 }
 
-/** Contas parceladas da aba do mês atual (financiamento etc.), fora os cartões. */
-function contasParceladas() {
-  const h = abaDoMes(hojeLocal().slice(0, 7));
-  return (h ? h.despesas : []).filter(d => !CARTOES.some(b => linhaDoCartao(d, b))).map(d => {
-    const m = String(d.parcela || '').match(/^\s*(\d+)\s*\/\s*(\d+)/);
-    return m && { valor: d.valor, depois: Math.max(0, Number(m[2]) - Number(m[1])), pago: d.pago };
-  }).filter(Boolean);
-}
-
-/** Todas as despesas do mês pela aba da planilha; sem aba, só os cartões. */
-const despesasDe = f => { const h = abaDoMes(f); return h ? h.totalDespesas : faturasDe(f); };
-
-/** Compras feitas em qualquer cartão (e no débito) que caem no mês f. */
-function comprasDe(f) {
-  return daFatura(f).map(i => ({ banco: 'Nubank', categoria: i.categoria || 'Outros', valor: i.valorContado, pessoa: i.responsavel }))
-    .concat(outros().filter(i => i.fatura === f).concat(previstas(f, outros()))
-      .map(i => ({ banco: i.banco, categoria: categoriaDe(i.descricao), valor: i.valor, pessoa: i.responsavel })));
-}
-/** Todas as despesas do mês por categoria. O que a aba tem a mais no cartão, sem detalhe, fica em "Cartões". */
-function gastosPorCategoria(f) {
-  const h = abaDoMes(f), m = {}, soma_ = (c, v) => (m[c] = (m[c] || 0) + v);
-  const compras = comprasDe(f).filter(i => !h || !aVista(i.banco));
-  compras.forEach(i => soma_(i.categoria, i.valor));
-  (h ? h.despesas : []).forEach(d => {
-    const cartao = CARTOES.find(b => linhaDoCartao(d, b));
-    if (!cartao) return soma_(categoriaDe(d.nome), d.valor);
-    const resto = d.valor - soma(compras.filter(i => i.banco === cartao), i => i.valor);
-    if (resto > 0.01) soma_('Cartões', resto);
-  });
-  return Object.entries(m).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
-}
-const gastosPorPessoa = f => Object.entries(comprasDe(f).reduce((m, i) => (m[i.pessoa || 'Eu'] = (m[i.pessoa || 'Eu'] || 0) + i.valor, m), {})).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
-
-function resumoDoMes(f) {
-  const h = abaDoMes(f);
-  return bloco('resumo', `Resumo de ${nomeMes(f)}`, h
-    ? linhaValor('Entrada', h.totalReceitas) + linhaValor('Saída', h.totalDespesas) + linhaValor('Saldo', h.saldo, h.saldo < 0 ? 'negativo' : '')
-    : '<p class="peq">Este mês ainda não tem aba na planilha.</p>');
-}
-
-function maioresDoMes(f) {
-  const h = abaDoMes(f);
-  const l = h
-    ? h.despesas.flatMap(d => (/^C\.\s*Nubank/i.test(d.nome) && h.nubank.length ? h.nubank : [d]))
-    : daFatura(f).concat(outros().filter(i => i.fatura === f)).map(i => ({ nome: i.descricao, valor: i.valor }));
-  const m = l.filter(x => x.valor > 0).sort((a, b) => b.valor - a.valor).slice(0, 5);
-  return bloco('maiores', `Maiores despesas de ${nomeMes(f)}`, m.map(x => `<div class="linha sub"><span>${esc(nomeTela(semParcela(x.nome)))}</span><strong>${brl(x.valor)}</strong></div>`).join('') || '<p class="peq">Sem despesas.</p>');
-}
-
 /** Mês sem aba: contas fixas repetidas, parcelas que faltam e assinaturas do último mês com aba. */
 function estimativa(m) {
   const base = (dados.historico || []).filter(h => h.mes < m).pop();
@@ -229,23 +179,19 @@ function previsao() {
 }
 
 const corSaldo = v => (v < 0 ? 'negativo' : '');
-function sobraPorMes() {
-  return bloco('dinheiro', 'Sobra mês a mês', previsao().map((p, i) => `<details class="banco"><summary class="linha sub"><span>${nomeMes(p.mes)} ${p.mes.slice(0, 4)}${p.aba ? '' : ' <span class="peq">previsão</span>'}</span><strong class="${corSaldo(p.fim)}">${brl(p.fim)}</strong></summary>` +
-    linhaValor(i ? 'Vem do mês anterior' : 'Na conta hoje', p.inicio, 'item-banco') + (i ? linhaValor('Entrada', p.entrada) : '') + linhaValor(i ? 'Saída' : 'Falta pagar', -p.saida) + '</details>').join('') +
-    `<p class="peq" style="margin-top:6px">${dados.conta ? '' : 'Informe o saldo da conta para a conta ficar certa. '}Sem compras novas no cartão. Meses marcados como previsão repetem as receitas e contas fixas do último mês com aba.</p>`);
+/** Alto de Despesas: o total do mês e o caminho do dinheiro até o saldo. */
+function resumoDespesas(mes, total, h, prev) {
+  const p = prev.find(x => x.mes === mes), atual = mes === hojeLocal().slice(0, 7);
+  const linhas = p
+    ? [linhaValor(atual ? 'Na conta hoje' : 'Saldo do mês anterior', p.inicio), atual ? '' : linhaValor('Entrada', p.entrada), linhaValor(atual ? 'Falta pagar' : 'Saída', -p.saida), linhaValor('Saldo do mês atual', p.fim, corSaldo(p.fim))]
+    : h ? [linhaValor('Entrada', h.totalReceitas), linhaValor('Saída', -h.totalDespesas), linhaValor('Saldo do mês', h.saldo, corSaldo(h.saldo))] : [];
+  return `<div class="card total"><div class="peq">Total de despesas${h ? '' : ' (previsão)'}</div><div class="grande">${brl(total)}</div>${linhas.join('')}</div>`;
 }
 
-function proximosMeses() {
-  const f = aberta(), hoje = hojeLocal().slice(0, 7), contas = contasParceladas();
-  const meses = Array.from({ length: 6 }, (_, i) => deIdx(idx(f) + i)).map(m => {
-    const k = idx(m) - idx(hoje);
-    const v = soma(daFatura(m).filter(i => i.totalParcelas), valorDe) + soma(previstas(m), valorDe) +
-      soma(outros().filter(i => i.fatura === m && i.totalParcelas).concat(previstas(m, outros())), i => i.valor) +
-      soma(contas.filter(c => k <= c.depois), c => c.valor);
-    return [m, v];
-  });
-  const max = Math.max(1, ...meses.map(x => x[1]));
-  return bloco('parcelas', 'Já comprometido com parcelas', meses.map(([m, v]) => `<div class="cat"><div class="linha"><span>${nomeMes(m)} ${m.slice(0, 4)}</span><span class="peq">${brl(v)}</span></div>${barra(v / max * 100)}</div>`).join(''));
+function graficoMeses(prev, mes) {
+  const valor = m => { const h = abaDoMes(m); return h ? h.totalDespesas : soma(estimativa(m), d => d.valor); };
+  const l = prev.map(p => [p.mes, valor(p.mes)]), max = Math.max(1, ...l.map(x => x[1]));
+  return bloco('meses', 'Despesas mês a mês', `<div class="col">${l.map(([m, v]) => `<div class="${m === mes ? 'on' : ''}">${Math.round(v).toLocaleString('pt-BR')}<i style="height:${Math.max(3, v / max * 90)}px"></i>${nomeMes(m)}</div>`).join('')}</div>`);
 }
 
 /* ---------- Categorias das despesas ---------- */
@@ -448,9 +394,10 @@ const TELAS = {
       opcoes('Situação', 'status', ['Todas', 'Pagas', 'Em aberto']) +
       (pessoas.length > 1 ? opcoes('Pessoa', 'pessoa', ['Todas', ...pessoas]) : '') + '</div>';
     return topo('Despesas') + seletorMes(meses, mesCaixa, 'caixa') +
-      `<div class="card"><div class="peq">Total de despesas</div><div class="grande">${brl(total)}</div><div class="peq resumo">${[h ? `Saldo ${brl(h.saldo)}` : '', `Pago ${brl(soma(linhas.filter(pagoDe), d => d.valor))}`, `Falta ${brl(soma(linhas.filter(d => !pagoDe(d)), d => d.valor))}`].filter(Boolean).map(t => `<span>${t}</span>`).join('<i>·</i>')}</div><div class="peq">${h ? 'Toque duas vezes num valor para ajustar.' : 'Previsão: contas fixas, parcelas e assinaturas, sem compras novas.'}</div>${prev.filter(p => p.mes === mesCaixa).map(p => `<div class="linha sub"><span>Sobra contando a conta</span><strong class="${corSaldo(p.fim)}">${brl(p.fim)}</strong></div>`).join('')}</div>
-       <div class="card"><div class="linha cabeca"><span class="peq">Por categoria</span>${funil()}</div>${filtros}${categorias()}</div>` +
-      `<div id="res">${resultado()}</div>` + blocoParcelas();
+      resumoDespesas(mesCaixa, total, h, prev) + graficoMeses(prev, mesCaixa) +
+      `<div class="card"><div class="linha cabeca"><span class="peq">Por categoria</span>${funil()}</div>${filtros}${categorias()}</div>` +
+      `<div id="res">${resultado()}</div>` + blocoParcelas() +
+      '<button class="link" data-sair>Desconectar este aparelho</button>';
   },
 
   receitas() {
@@ -458,7 +405,7 @@ const TELAS = {
     if (!hist.length) return topo('Receitas') + '<p class="vazio">Nenhum mês encontrado. Toque em atualizar na tela inicial.</p>';
     const h = hist.find(x => x.mes === mesCaixa) || hist[hist.length - 1];
     return topo('Receitas') + seletorMes(hist.map(x => x.mes), h.mes, 'caixa') +
-      `<div class="card"><div class="peq">Total de receitas</div><div class="grande">${brl(h.totalReceitas)}</div><div class="peq">Toque duas vezes num valor para ajustar.</div></div>` +
+      `<div class="card"><div class="peq">Total de receitas</div><div class="grande">${brl(h.totalReceitas)}</div></div>` +
       (h.receitas.map(x => linhaSimples(x, '', '', '', ajuste('receita', x))).join('') || '<p class="vazio">Sem receitas.</p>');
   },
 
@@ -469,23 +416,10 @@ const TELAS = {
       (l.map(a => `<button class="card item botao-item" data-editar="${a.linha}"><em style="background:var(--marrom)"></em><div><strong>${esc(a.nome)}</strong><div class="peq">${esc([a.banco, a.cdi ? a.cdi + '% do CDI' : '', a.vencimento ? 'vence ' + dataCurta(a.vencimento) : ''].filter(Boolean).join(' · '))}</div><div class="peq">atualizado em ${a.em ? diaMes(a.em) : '--'}</div></div><span>${brl(a.valor)}</span></button>`).join('') || '<p class="vazio">Nenhuma aplicação ainda.</p>');
   },
 
-  analise() {
-    const ult = faturas().filter(f => f <= mes).slice(-5), max = Math.max(1, ...ult.map(despesasDe));
-    const t = despesasDe(mes), categorias = gastosPorCategoria(mes), pessoas = gastosPorPessoa(mes);
-    const bruto = soma(categorias, x => x[1]) || 1;
-    const ant = deIdx(idx(mes) - 1), tAnt = despesasDe(ant);
-    const comp = !abaDoMes(mes) ? '<span class="selo">Só cartões</span>' : !tAnt ? '' : mes >= aberta() ? '<span class="selo">Parcial</span>' : `<span class="selo">${Math.round(Math.abs(t / tAnt - 1) * 100) ? `${Math.round(Math.abs(t / tAnt - 1) * 100)}% ${t > tAnt ? 'maior' : 'menor'} que` : 'Igual a'} ${nomeMes(ant)}</span>`;
-    return topo('Análise') + seletorMes() + resumoDoMes(mes) +
-      bloco('meses', 'Despesas mês a mês', `<div class="col">${ult.map(f => `<div class="${f === mes ? 'on' : ''}">${Math.round(despesasDe(f)).toLocaleString('pt-BR')}<i style="height:${Math.max(3, despesasDe(f) / max * 90)}px"></i>${nomeMes(f)}</div>`).join('')}</div>`, comp) +
-       bloco('categoria', 'Gastos por categoria', categorias.map(([n, v]) => `<div class="cat"><div class="linha"><span>${esc(n)}</span><span class="peq">${brl(v)} · ${Math.round(v / bruto * 100)}%</span></div>${barra(v / bruto * 100, corDe(n))}</div>`).join('') || '<p class="vazio">Sem compras.</p>') +
-       bloco('pessoa', 'Compras por pessoa', pessoas.map(([n, v]) => `<div class="linha" style="margin-top:6px"><span>${esc(n)}</span><strong style="font-weight:600">${brl(v)}</strong></div>`).join('') || '<p class="vazio">Sem compras detalhadas neste mês.</p>') +
-       maioresDoMes(mes) + sobraPorMes() + proximosMeses() +
-       '<button class="link" data-sair>Desconectar este aparelho</button>';
-  },
 };
 
 let tipo = 'Todas'; // filtro das últimas compras
-const ORDEM = ['inicio', 'despesas', 'receitas', 'aplicacoes', 'analise'];
+const ORDEM = ['inicio', 'despesas', 'receitas', 'aplicacoes'];
 
 /* ---------- Nova compra ---------- */
 const semAcento = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

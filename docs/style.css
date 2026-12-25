@@ -168,3 +168,5 @@ nav{position:fixed;z-index:5;left:14px;right:14px;bottom:calc(env(safe-area-inse
 .sugestoes button{padding:5px 11px;font-size:12.5px;background:var(--bege);color:var(--marrom)}
 /* dois toques para ajustar */
 [data-edit]{touch-action:manipulation;-webkit-user-select:none;user-select:none;cursor:pointer}
+/* respiro abaixo do total, sem linha */
+.total .grande+.sub{margin-top:10px;border-top:0}
