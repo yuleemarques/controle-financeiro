@@ -13,7 +13,9 @@ const SHEET_LANC = 'Lançamentos';
 const SHEET_CONFIG = 'Config';
 // Lançamentos é só do Nubank; os outros cartões ficam numa aba própria, fora do teto
 const SHEET_OUTROS = 'Outros cartões';
-const OUTROS_BANCOS = ['Riachuelo', 'Mercado Pago', 'Inter', 'Débito'];
+const OUTROS_BANCOS = ['Riachuelo', 'Mercado Pago', 'Inter', 'Débito', 'Pix'];
+// sai da conta na hora, sem fatura
+const aVista_ = banco => banco === 'Débito' || banco === 'Pix';
 // saldo da conta e aplicações: digitados no app
 const SHEET_CONTA = 'Conta';
 const SHEET_APLIC = 'Aplicações';
@@ -103,8 +105,8 @@ function adicionar_(item) {
       const aba = abaOuCria_(SHEET_OUTROS, ['Data', 'Descrição', 'Valor (R$)', 'Cartão', 'Pessoa']);
       const nova = aba.getLastRow() + 1;
       aba.getRange(nova, 1, 1, 5).setValues([[data, texto, valor, item.banco, resp]]);
-      if (item.banco !== 'Débito') lancarNaAba_(item.banco, texto, valor, item.data);
-      if (item.banco === 'Débito') descontarDoSaldo_(valor, item.data);
+      if (!aVista_(item.banco)) lancarNaAba_(item.banco, texto, valor, item.data);
+      if (aVista_(item.banco)) descontarDoSaldo_(valor, item.data);
       else try { verificarTeto(); } catch (err) { console.error(err); }
       return { ok: true, linha: nova };
     }
@@ -377,7 +379,7 @@ function lerOutros_(ss, fmt) {
         linha: i + 2, data: fmt(r[0], 'yyyy-MM-dd'), descricao: r[1], valor: Number(r[2]) || 0, banco: r[3],
         responsavel: r[4] || 'Eu',
         // débito sai na hora; cartão é pago no mês seguinte
-        fatura: fmt(new Date(r[0].getFullYear(), r[0].getMonth() + (r[3] === 'Débito' ? 0 : 1), 1, 12), 'yyyy-MM'),
+        fatura: fmt(new Date(r[0].getFullYear(), r[0].getMonth() + (aVista_(r[3]) ? 0 : 1), 1, 12), 'yyyy-MM'),
         parcelaAtual: p ? Number(p[1]) : null, totalParcelas: p ? Number(p[2]) : null,
       };
     });
@@ -452,7 +454,7 @@ function verificarTeto() {
   const fatura = faturaAberta_(dados.hoje);
   // o teto vale para a soma de todos os cartões (débito não é fatura)
   const gasto = dados.itens.filter(i => i.fatura === fatura).reduce((s, i) => s + i.valorContado, 0) +
-    dados.outros.filter(i => i.fatura === fatura && i.banco !== 'Débito').reduce((s, i) => s + i.valor, 0);
+    dados.outros.filter(i => i.fatura === fatura && !aVista_(i.banco)).reduce((s, i) => s + i.valor, 0);
   const teto = dados.config.teto;
   if (!teto) return;
   const uso = gasto / teto;

@@ -82,7 +82,9 @@ function projecao(f) {
   return fixo + soma(l.filter(i => !i.totalParcelas), valorDe) / d.getDate() * dias;
 }
 
-const BANCOS = ['Nubank', 'Riachuelo', 'Mercado Pago', 'Inter', 'Débito'];
+const BANCOS = ['Nubank', 'Riachuelo', 'Mercado Pago', 'Inter', 'Débito', 'Pix'];
+// sai da conta na hora, sem fatura
+const aVista = b => b === 'Débito' || b === 'Pix';
 const outros = () => dados.outros || [];
 const todas = () => dados.itens.concat(outros());
 const aplicacoes = () => dados.aplicacoes || [];
@@ -92,7 +94,7 @@ const dataCurta = d => `${diaMes(d)} ${d.slice(0, 4)}`;
 const emNumero = t => { const s = String(t).trim().replace(/[R$%\s]/g, ''); return s ? Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s) : NaN; };
 const paraCampo = n => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-const CARTOES = BANCOS.filter(b => b !== 'Débito');
+const CARTOES = BANCOS.filter(b => !aVista(b));
 // linha "C. Riachuelo" etc. na aba do mês
 const linhaDoCartao = (d, b) => d.nome.replace(/^C\.\s*/i, '').trim().toLowerCase() === b.toLowerCase() && /^C\./i.test(d.nome);
 /** Soma de todos os cartões na fatura f. Se a aba do mês tiver a linha do cartão, ela vale; senão, o que foi lançado no app. */
@@ -105,15 +107,10 @@ function faturasDe(f) {
   }) + total(f);
 }
 
-/** Saldo menos o que ainda vai sair; se a aba do próximo mês existir, soma as receitas e desconta as contas dele. */
+/** Quanto sobra no fim do próximo mês, pela mesma conta da previsão. */
 function sobra() {
-  const hist = dados.historico || [], mesAtual = hojeLocal().slice(0, 7), f = aberta();
-  const cartao = d => CARTOES.some(b => linhaDoCartao(d, b));
-  const emAberto = h => (h ? soma(h.despesas.filter(d => !d.pago), d => d.valor) : 0);
-  const prox = hist.find(h => h.mes === f);
-  const linhas = [['Na conta', dados.conta.saldo], [`Contas em aberto de ${nomeMes(mesAtual)}`, -emAberto(hist.find(h => h.mes === mesAtual))], [`Faturas dos cartões de ${nomeMes(f)}`, -faturasDe(f)]];
-  if (prox) linhas.push([`Receitas de ${nomeMes(f)}`, prox.totalReceitas], [`Contas de ${nomeMes(f)}, sem os cartões`, -emAberto({ despesas: prox.despesas.filter(d => !cartao(d)) })]);
-  return { linhas, final: soma(linhas, l => l[1]) };
+  const [a, p] = previsao();
+  return { linhas: [['Na conta', a.inicio], [`Falta pagar em ${nomeMes(a.mes)}`, -a.saida], [`Entrada de ${nomeMes(p.mes)}`, p.entrada], [`Saída de ${nomeMes(p.mes)}`, -p.saida]], final: p.fim };
 }
 
 function cartaoConta() {
@@ -121,7 +118,7 @@ function cartaoConta() {
   if (!c) return `<div class="card">${topoConta}<div class="grande">R$ --</div><div class="peq">Digite quanto tem na conta hoje</div></div>`;
   const s = sobra();
   return `<div class="card">${topoConta}<div class="grande">${brl(c.saldo)}</div>
-    <details class="sobra"><summary class="linha peq"><span>Informado em ${diaMes(c.em)}</span><span class="previsto">Sobra <b class="${s.final < 0 ? 'negativo' : ''}">${brl(s.final)}</b></span></summary>${s.linhas.map(([n, v]) => `<div class="linha sub"><span>${n}</span><span>${brl(v)}</span></div>`).join('')}</details></div>`;
+    <details class="sobra"><summary class="linha peq"><span>Informado em ${diaMes(c.em)}</span><span class="previsto">Sobra em ${nomeMes(previsao()[1].mes)} <b class="${s.final < 0 ? 'negativo' : ''}">${brl(s.final)}</b></span></summary>${s.linhas.map(([n, v]) => `<div class="linha sub"><span>${n}</span><span>${brl(v)}</span></div>`).join('')}</details></div>`;
 }
 
 /* ---------- Blocos da Análise ---------- */
@@ -170,7 +167,7 @@ function comprasDe(f) {
 /** Todas as despesas do mês por categoria. O que a aba tem a mais no cartão, sem detalhe, fica em "Cartões". */
 function gastosPorCategoria(f) {
   const h = abaDoMes(f), m = {}, soma_ = (c, v) => (m[c] = (m[c] || 0) + v);
-  const compras = comprasDe(f).filter(i => !h || i.banco !== 'Débito');
+  const compras = comprasDe(f).filter(i => !h || !aVista(i.banco));
   compras.forEach(i => soma_(i.categoria, i.valor));
   (h ? h.despesas : []).forEach(d => {
     const cartao = CARTOES.find(b => linhaDoCartao(d, b));
@@ -185,7 +182,7 @@ const gastosPorPessoa = f => Object.entries(comprasDe(f).reduce((m, i) => (m[i.p
 function resumoDoMes(f) {
   const h = abaDoMes(f);
   return bloco('resumo', `Resumo de ${nomeMes(f)}`, h
-    ? linhaValor('Entrou', h.totalReceitas) + linhaValor('Saiu', h.totalDespesas) + linhaValor('Sobrou', h.saldo, h.saldo < 0 ? 'negativo' : '')
+    ? linhaValor('Entrada', h.totalReceitas) + linhaValor('Saída', h.totalDespesas) + linhaValor('Saldo', h.saldo, h.saldo < 0 ? 'negativo' : '')
     : '<p class="peq">Este mês ainda não tem aba na planilha.</p>');
 }
 
@@ -198,15 +195,44 @@ function maioresDoMes(f) {
   return bloco('maiores', `Maiores despesas de ${nomeMes(f)}`, m.map(x => `<div class="linha sub"><span>${esc(nomeTela(semParcela(x.nome)))}</span><strong>${brl(x.valor)}</strong></div>`).join('') || '<p class="peq">Sem despesas.</p>');
 }
 
-function seuDinheiro() {
-  const f = aberta();
-  const cartoes = soma(series(todas()), x => x.valor * Math.max(0, x.totalParcelas - x.parcelaAtual - Math.max(0, idx(f) - idx(x.fatura))));
-  const contas = soma(contasParceladas(), c => c.valor * (c.depois + (c.pago ? 0 : 1)));
-  const conta = dados.conta ? dados.conta.saldo : 0, total = conta + aplicado() - cartoes - contas;
-  return bloco('dinheiro', 'Seu dinheiro', linhaValor('Na conta', conta) + linhaValor('Aplicado', aplicado()) +
-    linhaValor('Parcelas dos cartões a vencer', -cartoes) + linhaValor('Parcelas de contas a pagar', -contas) +
-    linhaValor('Sobraria', total, total < 0 ? 'negativo' : '') +
-    '<p class="peq" style="margin-top:6px">As parcelas são somadas cheias. Para quitar antes, o valor costuma ser menor.</p>');
+/** Mês sem aba: contas fixas repetidas, parcelas que faltam e assinaturas do último mês com aba. */
+function estimativa(m) {
+  const base = (dados.historico || []).filter(h => h.mes < m).pop();
+  const cartoes = CARTOES.map(b => {
+    const nu = b === 'Nubank';
+    const lancado = (nu ? daFatura(m) : outros().filter(i => i.fatura === m && i.banco === b)).map(i => ({ nome: i.descricao, valor: nu ? valorDe(i) : i.valor, parcela: '' }));
+    const parcelas = previstas(m, nu ? dados.itens : outros()).filter(i => nu || i.banco === b).map(i => ({ nome: semParcela(i.descricao), valor: nu ? valorDe(i) : i.valor, parcela: 'parcela' }));
+    const fixos = !base ? [] : base.despesas.filter(d => linhaDoCartao(d, b)).flatMap(d => d.itens || (nu ? base.nubank : []))
+      .filter(x => /recorr/i.test(x.parcela) || /anuidade/i.test(x.nome))
+      .filter(x => !lancado.some(l => Math.abs(l.valor - x.valor) < 0.005));
+    const itens = lancado.concat(parcelas, fixos.map(x => ({ nome: x.nome, valor: x.valor, parcela: x.parcela })));
+    return { nome: 'C. ' + b, banco: b, grupo: 'Variáveis', valor: soma(itens, i => i.valor), itens };
+  }).filter(c => c.itens.length);
+  return fixasPrevistas(m).concat(cartoes);
+}
+
+/** A sobra passa de um mês para o outro, começando pelo que está na conta hoje. */
+function previsao() {
+  const atual = hojeLocal().slice(0, 7);
+  let caixa = dados.conta ? dados.conta.saldo : 0;
+  return Array.from({ length: 6 }, (_, i) => {
+    const mes = deIdx(idx(atual) + i), h = abaDoMes(mes), inicio = caixa;
+    const contas = h ? h.despesas : estimativa(mes);
+    // o que já foi pago já saiu do saldo; no mês atual o salário já entrou
+    const base = (dados.historico || []).filter(x => x.mes <= mes).pop();
+    const entrada = i && base ? base.totalReceitas : 0;
+    const saida = !i ? soma(contas.filter(d => !aVista(d.nome) && !estaPago(mes, d)), d => d.valor)
+      : (h ? h.totalDespesas : soma(contas, d => d.valor)) - soma(contas.filter(d => estaPago(mes, d)), d => d.valor);
+    caixa = Math.round((inicio + entrada - saida) * 100) / 100;
+    return { mes, inicio, entrada, saida, fim: caixa, aba: !!h };
+  });
+}
+
+const corSaldo = v => (v < 0 ? 'negativo' : '');
+function sobraPorMes() {
+  return bloco('dinheiro', 'Sobra mês a mês', previsao().map((p, i) => `<details class="banco"><summary class="linha sub"><span>${nomeMes(p.mes)} ${p.mes.slice(0, 4)}${p.aba ? '' : ' <span class="peq">previsão</span>'}</span><strong class="${corSaldo(p.fim)}">${brl(p.fim)}</strong></summary>` +
+    linhaValor(i ? 'Vem do mês anterior' : 'Na conta hoje', p.inicio, 'item-banco') + (i ? linhaValor('Entrada', p.entrada) : '') + linhaValor(i ? 'Saída' : 'Falta pagar', -p.saida) + '</details>').join('') +
+    `<p class="peq" style="margin-top:6px">${dados.conta ? '' : 'Informe o saldo da conta para a conta ficar certa. '}Sem compras novas no cartão. Meses marcados como previsão repetem as receitas e contas fixas do último mês com aba.</p>`);
 }
 
 function proximosMeses() {
@@ -334,7 +360,7 @@ const TELAS = {
     const f = aberta(), gasto = faturasDe(f), s = situacao(gasto), c = dados.config;
     const prox = deIdx(idx(f) + 1);
     const jaProx = daFatura(prox).filter(i => i.totalParcelas).concat(previstas(prox))
-      .map(i => i.valorContado).concat(outros().filter(i => i.fatura === prox && i.totalParcelas && i.banco !== 'Débito').concat(previstas(prox, outros())).map(i => i.valor));
+      .map(i => i.valorContado).concat(outros().filter(i => i.fatura === prox && i.totalParcelas && !aVista(i.banco)).concat(previstas(prox, outros())).map(i => i.valor));
     return topo(`<span>Olá, Yu</span>${GOTINHA}`, `${sino()}`) +
       cartaoConta() +
       `<div class="card"><div class="linha cabeca"><span class="peq">Faturas de ${nomeMes(f)}</span><span class="selo ${s.classe}">${s.texto}</span></div>
@@ -342,15 +368,16 @@ const TELAS = {
        <div class="linha peq"><span>${Math.round(s.uso * 100)}% do teto de ${brl(c.teto)}</span><span>${gasto <= c.teto ? 'restam ' + brl(c.teto - gasto) : 'passou ' + brl(gasto - c.teto)}</span></div></div>
        <div class="duas"><div class="card"><div class="peq">Previsão das faturas</div><div class="medio">${brl(projecao(f) + gasto - total(f))}</div><div class="peq">no ritmo atual</div></div>
        <div class="card"><div class="peq">Parcelado em ${nomeMes(prox)}</div><div class="medio">${brl(soma(jaProx, v => v))}</div><div class="peq">${jaProx.length} parcela(s)</div></div></div>
-       <div class="linha titulo"><h3>Últimas compras</h3><details class="opcao tipo"><summary class="funil" aria-label="Filtrar por débito ou crédito">${svg('funil')}${tipo === 'Todas' ? '' : '<b class="num">1</b>'}</summary><div>${['Todas', 'Débito', 'Crédito'].map(o => `<button type="button" class="${o === tipo ? 'on' : ''}" data-tipo="${o}">${o}</button>`).join('')}</div></details></div>` +
+       <div class="linha titulo"><h3>Últimas compras</h3><details class="opcao tipo"><summary class="funil" aria-label="Filtrar por forma de pagamento">${svg('funil')}${tipo === 'Todas' ? '' : '<b class="num">1</b>'}</summary><div>${['Todas', 'Débito', 'Crédito', 'Pix'].map(o => `<button type="button" class="${o === tipo ? 'on' : ''}" data-tipo="${o}">${o}</button>`).join('')}</div></details></div>` +
       lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) })))
-        .filter(i => tipo === 'Todas' || (i.banco === 'Débito') === (tipo === 'Débito'))
+        .filter(i => tipo === 'Todas' || (tipo === 'Crédito' ? !aVista(i.banco) : i.banco === tipo))
         .sort((a, b) => b.data.localeCompare(a.data) || b.linha - a.linha).slice(0, 5));
   },
 
   despesas() {
     const hist = dados.historico || [];
-    const meses = [...new Set([...hist.map(h => h.mes), ...todas().map(i => i.fatura)].filter(Boolean))].sort();
+    const prev = previsao();
+    const meses = [...new Set([...hist.map(h => h.mes), ...todas().map(i => i.fatura), ...prev.map(p => p.mes)].filter(Boolean))].sort();
     if (!meses.includes(mesCaixa)) mesCaixa = meses.includes(hojeLocal().slice(0, 7)) ? hojeLocal().slice(0, 7) : meses[meses.length - 1];
     if (!mesCaixa) return topo('Despesas') + '<p class="vazio">Nenhuma despesa encontrada.</p>';
     const h = hist.find(x => x.mes === mesCaixa);
@@ -362,18 +389,18 @@ const TELAS = {
     const futuras = previstas(mesCaixa, outros()).map(i => ({ ...i, descricao: semParcela(i.descricao) + ' (parcela)' }));
     const cartoes = BANCOS.map(b => {
       const l = b === 'Nubank' ? lancado : doMes.concat(futuras).filter(i => i.banco === b);
-      return { nome: b === 'Débito' ? b : 'C. ' + b, banco: b, grupo: 'Variáveis', valor: soma(l, i => (b === 'Nubank' ? i.valorContado : i.valor)), itens: l.map(simples) };
+      return { nome: aVista(b) ? b : 'C. ' + b, banco: b, grupo: 'Variáveis', valor: soma(l, i => (b === 'Nubank' ? i.valorContado : i.valor)), itens: l.map(simples) };
     }).filter(c => c.itens.length);
-    const linhas = h ? h.despesas : fixasPrevistas(mesCaixa).concat(cartoes);
+    const linhas = h ? h.despesas : estimativa(mesCaixa).concat(cartoes.filter(c => aVista(c.banco)));
     // débito sai na hora da compra, então já nasce pago
-    const pagoDe = d => d.nome === 'Débito' || estaPago(mesCaixa, d);
+    const pagoDe = d => aVista(d.nome) || estaPago(mesCaixa, d);
     const cat = d => categoriaDe(d.nome);
     const porCategoria = Object.entries(linhas.reduce((m, d) => (m[cat(d)] = (m[cat(d)] || 0) + d.valor, m), {})).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
     const total = h ? h.totalDespesas : soma(linhas, d => d.valor);
     const situacaoDe = d => (pagoDe(d) ? 'pago' : 'em aberto');
     const bolinha = d => {
       const p = pagoDe(d), estilo = `style="--cor:${corDe(cat(d))}"`;
-      if (d.nome === 'Débito') return `<span class="marca on" ${estilo}></span>`;
+      if (aVista(d.nome)) return `<span class="marca on" ${estilo}></span>`;
       return `<button type="button" class="marca${p ? ' on' : ''}" ${estilo} data-pagar="${esc(d.nome)}" data-linha="${d.linha || 0}" data-valor="${d.valor}" aria-pressed="${p}" aria-label="${esc(nomeTela(d.nome))}: ${p ? 'paga' : 'em aberto'}"></button>`;
     };
     const itensDe = d => d.itens || (h && /^C\.\s*Nubank/i.test(d.nome) ? h.nubank : []);
@@ -398,7 +425,7 @@ const TELAS = {
     });
     const categorias = () => porCategoria.map(([n, v]) => `<details class="banco"><summary class="linha sub"><span>${esc(n)}</span><strong style="color:color-mix(in srgb,${corDe(n)} 82%,#3c322c)">${brl(v)}</strong></summary>${emItens().filter(x => x.categoria === n).map(x => `<div class="linha sub item-banco"${ajuste('despesa', x.ed)}><span>${esc(nomeTela(x.nome))} <span class="peq">${esc(x.parcela || '')}</span></span><span>${brl(x.valor)}</span></div>`).join('')}</details>`).join('');
     // débito fica só no Início; crédito entra na linha do cartão. Sobra o cartão que a aba do mês não tem
-    const semCartao = h ? doMes.filter(i => i.banco !== 'Débito' && !h.despesas.some(d => linhaDoCartao(d, i.banco) || (i.banco === 'Mercado Pago' && linhaDoCartao(d, 'Mercado Livre')))) : [];
+    const semCartao = h ? doMes.filter(i => !aVista(i.banco) && !h.despesas.some(d => linhaDoCartao(d, i.banco) || (i.banco === 'Mercado Pago' && linhaDoCartao(d, 'Mercado Livre')))) : [];
     resultado = () => {
       const q = filtro.busca.trim().toLowerCase();
       if (!q && filtro.categoria === 'Todas' && filtro.status === 'Todas' && filtro.pessoa === 'Todas') {
@@ -407,7 +434,7 @@ const TELAS = {
       }
       // com filtro, os cartões abrem em compras soltas para a busca achar tudo
       const soltas = filtro.pessoa !== 'Todas'
-        ? lancamentos.filter(i => i.responsavel === filtro.pessoa).map(i => ({ nome: i.descricao, valor: i.valor, categoria: i.banco === 'Débito' ? categoriaDe(i.descricao) : 'Cartões', info: i.responsavel }))
+        ? lancamentos.filter(i => i.responsavel === filtro.pessoa).map(i => ({ nome: i.descricao, valor: i.valor, categoria: aVista(i.banco) ? categoriaDe(i.descricao) : 'Cartões', info: i.responsavel }))
         : emItens();
       const l = soltas.filter(x => (filtro.categoria === 'Todas' || x.categoria === filtro.categoria) &&
         (filtro.status === 'Todas' || filtro.pessoa !== 'Todas' || x.pago === (filtro.status === 'Pagas')) &&
@@ -421,7 +448,7 @@ const TELAS = {
       opcoes('Situação', 'status', ['Todas', 'Pagas', 'Em aberto']) +
       (pessoas.length > 1 ? opcoes('Pessoa', 'pessoa', ['Todas', ...pessoas]) : '') + '</div>';
     return topo('Despesas') + seletorMes(meses, mesCaixa, 'caixa') +
-      `<div class="card"><div class="peq">Total de despesas</div><div class="grande">${brl(total)}</div><div class="peq resumo">${[h ? `Saldo ${brl(h.saldo)}` : '', `Pago ${brl(soma(linhas.filter(pagoDe), d => d.valor))}`, `Falta ${brl(soma(linhas.filter(d => !pagoDe(d)), d => d.valor))}`].filter(Boolean).map(t => `<span>${t}</span>`).join('<i>·</i>')}</div><div class="peq">${h ? 'Toque duas vezes num valor para ajustar.' : 'Mês sem aba na planilha: fixas previstas e o que foi lançado.'}</div></div>
+      `<div class="card"><div class="peq">Total de despesas</div><div class="grande">${brl(total)}</div><div class="peq resumo">${[h ? `Saldo ${brl(h.saldo)}` : '', `Pago ${brl(soma(linhas.filter(pagoDe), d => d.valor))}`, `Falta ${brl(soma(linhas.filter(d => !pagoDe(d)), d => d.valor))}`].filter(Boolean).map(t => `<span>${t}</span>`).join('<i>·</i>')}</div><div class="peq">${h ? 'Toque duas vezes num valor para ajustar.' : 'Previsão: contas fixas, parcelas e assinaturas, sem compras novas.'}</div>${prev.filter(p => p.mes === mesCaixa).map(p => `<div class="linha sub"><span>Sobra contando a conta</span><strong class="${corSaldo(p.fim)}">${brl(p.fim)}</strong></div>`).join('')}</div>
        <div class="card"><div class="linha cabeca"><span class="peq">Por categoria</span>${funil()}</div>${filtros}${categorias()}</div>` +
       `<div id="res">${resultado()}</div>` + blocoParcelas();
   },
@@ -452,7 +479,7 @@ const TELAS = {
       bloco('meses', 'Despesas mês a mês', `<div class="col">${ult.map(f => `<div class="${f === mes ? 'on' : ''}">${Math.round(despesasDe(f)).toLocaleString('pt-BR')}<i style="height:${Math.max(3, despesasDe(f) / max * 90)}px"></i>${nomeMes(f)}</div>`).join('')}</div>`, comp) +
        bloco('categoria', 'Gastos por categoria', categorias.map(([n, v]) => `<div class="cat"><div class="linha"><span>${esc(n)}</span><span class="peq">${brl(v)} · ${Math.round(v / bruto * 100)}%</span></div>${barra(v / bruto * 100, corDe(n))}</div>`).join('') || '<p class="vazio">Sem compras.</p>') +
        bloco('pessoa', 'Compras por pessoa', pessoas.map(([n, v]) => `<div class="linha" style="margin-top:6px"><span>${esc(n)}</span><strong style="font-weight:600">${brl(v)}</strong></div>`).join('') || '<p class="vazio">Sem compras detalhadas neste mês.</p>') +
-       maioresDoMes(mes) + seuDinheiro() + proximosMeses() +
+       maioresDoMes(mes) + sobraPorMes() + proximosMeses() +
        '<button class="link" data-sair>Desconectar este aparelho</button>';
   },
 };
@@ -464,9 +491,9 @@ const ORDEM = ['inicio', 'despesas', 'receitas', 'aplicacoes', 'analise'];
 const semAcento = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 /** O débito é do Nubank: fica dentro do botão dele, junto com o crédito. */
 function escolhaBanco(banco) {
-  const nu = banco === 'Nubank' || banco === 'Débito';
+  const nu = banco === 'Nubank' || aVista(banco);
   const op = (valor, rotulo) => `<button type="button" class="${valor === banco ? 'on' : ''}" data-banco="${valor}">${rotulo}</button>`;
-  return `<div class="chips"><details class="opcao nu"><summary class="${nu ? 'on' : ''}">Nubank${nu ? ' · ' + (banco === 'Débito' ? 'Débito' : 'Crédito') : ''}</summary><div>${op('Débito', 'Débito')}${op('Nubank', 'Crédito')}</div></details>${CARTOES.filter(b => b !== 'Nubank').map(b => op(b, b)).join('')}</div>`;
+  return `<div class="chips"><details class="opcao nu"><summary class="${nu ? 'on' : ''}">Nubank${nu ? ' · ' + (aVista(banco) ? banco : 'Crédito') : ''}</summary><div>${op('Débito', 'Débito')}${op('Nubank', 'Crédito')}${op('Pix', 'Pix')}</div></details>${CARTOES.filter(b => b !== 'Nubank').map(b => op(b, b)).join('')}</div>`;
 }
 function telaLancar() {
   nav.hidden = true;
@@ -487,7 +514,7 @@ function telaLancar() {
   const numero = () => { const t = f.valor.value.trim().replace(/[R$\s]/g, ''); return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
   const previa = () => {
     const fat = faturaDe(f.data.value || hojeLocal()), v = numero() || 0;
-    const debito = banco === 'Débito';
+    const debito = aVista(banco);
     $('#parc').hidden = debito;
     $('#previa').hidden = debito && !dados.conta;
     $('#depois').textContent = debito && dados.conta ? `${brl(dados.conta.saldo - v)} na conta` : `${Math.round((faturasDe(fat) + v) / (dados.config.teto || 1) * 100)}% do teto de ${nomeMes(fat)}`;
@@ -513,7 +540,7 @@ function telaLancar() {
   };
   f.onsubmit = async e => {
     e.preventDefault();
-    const valor = Math.round(numero() * 100) / 100, desc = f.descricao.value.trim(), n = banco === 'Débito' ? 1 : Number(f.parcelas.value);
+    const valor = Math.round(numero() * 100) / 100, desc = f.descricao.value.trim(), n = aVista(banco) ? 1 : Number(f.parcelas.value);
     const falha = t => { const m = $('#msg'); m.textContent = t; m.hidden = false; };
     if (!(valor > 0)) return falha('Digite o valor da compra.');
     if (!desc) return falha('Digite uma descrição.');
@@ -525,7 +552,7 @@ function telaLancar() {
       b.disabled = false; b.textContent = 'Salvar compra';
       return falha(`${err.message} Antes de tentar de novo, confira em Despesas se a compra já entrou.`);
     }
-    aviso = `Compra salva no ${banco}, em Despesas de ${nomeMes(banco === 'Débito' ? f.data.value : faturaDe(f.data.value))}.`; aba = 'inicio';
+    aviso = `Compra salva no ${banco}, em Despesas de ${nomeMes(aVista(banco) ? f.data.value : faturaDe(f.data.value))}.`; aba = 'inicio';
     desenhar(); atualizar();
   };
   previa();
