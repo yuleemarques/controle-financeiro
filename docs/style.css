@@ -170,3 +170,10 @@ nav{position:fixed;z-index:5;left:14px;right:14px;bottom:calc(env(safe-area-inse
 [data-edit]{touch-action:manipulation;-webkit-user-select:none;user-select:none;cursor:pointer}
 /* respiro abaixo do total, sem linha */
 .total .grande+.sub{margin-top:10px;border-top:0}
+/* setinha de atualizar ao lado do sino */
+.acoes{display:flex;gap:8px}
+.topo .bola[data-atualizar]{position:relative;width:30px;height:30px}
+.topo .bola[data-atualizar]::before{content:'';position:absolute;inset:-4px}
+.topo .bola[data-atualizar] svg{width:16px;height:16px}
+.bola.girando svg{animation:girar .9s linear infinite}
+@keyframes girar{to{transform:rotate(360deg)}}

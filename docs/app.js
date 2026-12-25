@@ -11,6 +11,7 @@ const ICONES = {
   receitas: '<path d="M12 19V5 M6 11l6-6 6 6 M5 21h14"/>',
   mais: '<path d="M12 5v14 M5 12h14"/>',
   claude: '<path d="M12 3v18 M3 12h18 M5.600 5.600l12.800 12.800 M18.400 5.600L5.600 18.400"/>',
+  atualizar: '<path d="M20 11a8 8 0 1 0-2.300 6.300 M20 4v7h-7"/>',
   sino: '<path d="M6 17V11a6 6 0 0 1 12 0v6z M4 17h16 M10 20.500h4"/>',
   aplicacoes: '<path d="M4 17l6-6 4 4 6-7 M15 8h5v5"/>',
   funil: '<path d="M4 5h16l-6 7.500V19l-4 -2v-4.500z"/>',
@@ -117,7 +118,7 @@ function cartaoConta() {
   if (!c) return `<div class="card">${topoConta}<div class="grande">R$ --</div><div class="peq">Digite quanto tem na conta hoje</div></div>`;
   const s = sobra();
   return `<div class="card">${topoConta}<div class="grande">${brl(c.saldo)}</div>
-    <details class="sobra"><summary class="linha peq"><span>Informado em ${diaMes(c.em)}</span><span class="previsto">Sobra em ${nomeMes(previsao()[1].mes)} <b class="${s.final < 0 ? 'negativo' : ''}">${brl(s.final)}</b></span></summary>${s.linhas.map(([n, v]) => `<div class="linha sub"><span>${n}</span><span>${brl(v)}</span></div>`).join('')}</details></div>`;
+    <details class="sobra"><summary class="linha peq"><span>Informado em ${diaMes(c.em)}</span><span class="previsto">Saldo em ${nomeMes(previsao()[1].mes)} <b class="${s.final < 0 ? 'negativo' : ''}">${brl(s.final)}</b></span></summary>${s.linhas.map(([n, v]) => `<div class="linha sub"><span>${n}</span><span>${brl(v)}</span></div>`).join('')}</details></div>`;
 }
 
 /* ---------- Blocos da Análise ---------- */
@@ -307,7 +308,7 @@ const TELAS = {
     const prox = deIdx(idx(f) + 1);
     const jaProx = daFatura(prox).filter(i => i.totalParcelas).concat(previstas(prox))
       .map(i => i.valorContado).concat(outros().filter(i => i.fatura === prox && i.totalParcelas && !aVista(i.banco)).concat(previstas(prox, outros())).map(i => i.valor));
-    return topo(`<span>Olá, Yu</span>${GOTINHA}`, `${sino()}`) +
+    return topo(`<span>Olá, Yu</span>${GOTINHA}`, `<div class="acoes"><button class="bola${carregando ? ' girando' : ''}" data-atualizar aria-label="Atualizar">${svg('atualizar')}</button>${sino()}</div>`) +
       cartaoConta() +
       `<div class="card"><div class="linha cabeca"><span class="peq">Faturas de ${nomeMes(f)}</span><span class="selo ${s.classe}">${s.texto}</span></div>
        <div class="grande">${brl(gasto)}</div>${barra(s.uso * 100, s.cor, [c.amarelo * 100, c.vermelho * 100])}
@@ -486,6 +487,12 @@ function telaLancar() {
       b.disabled = false; b.textContent = 'Salvar compra';
       return falha(`${err.message} Antes de tentar de novo, confira em Despesas se a compra já entrou.`);
     }
+    // débito e Pix saem do saldo na hora; a planilha confirma logo depois
+    if (aVista(banco) && dados.conta && f.data.value >= dados.conta.em) {
+      dados.conta.saldo = Math.round((dados.conta.saldo - valor) * 100) / 100;
+      versao++;
+      guardar('dados', dados);
+    }
     aviso = `Compra salva no ${banco}, em Despesas de ${nomeMes(aVista(banco) ? f.data.value : faturaDe(f.data.value))}.`; aba = 'inicio';
     desenhar(); atualizar();
   };
@@ -606,6 +613,8 @@ async function atualizar() {
   catch (e) { erro = e.message + ' Mostrando os últimos dados salvos.'; }
   carregando = false;
   if (!nav.hidden) desenhar();
+  // algo mudou enquanto a resposta vinha: busca de novo
+  if (v !== versao) return atualizar();
 }
 
 /** Barra flutuante embaixo: as abas, a conversa no Claude e a nova compra. */
@@ -624,6 +633,8 @@ function alinharSino() {
   m.remove();
   const r = sino.getBoundingClientRect();
   sino.style.top = meio - (r.top + r.height / 2) + 'px';
+  const volta = t.querySelector('[data-atualizar]');
+  if (volta) volta.style.top = sino.style.top;
 }
 
 /** Abre a lista de conversas do Claude: o endereço de cada uma muda e não vale guardar. */
@@ -660,6 +671,7 @@ document.addEventListener('click', e => {
   }
   else if ('lancar' in d) { aviso = ''; telaLancar(); }
   else if ('claude' in d) abrirConversa();
+  else if ('atualizar' in d) { aviso = ''; atualizar(); desenhar(); }
   else if (d.tipo) { tipo = d.tipo; desenhar(); }
   else if ('saldo' in d) { aviso = ''; telaSaldo(); }
   else if (d.editar !== undefined) { aviso = ''; telaAplicacao(Number(d.editar)); }
