@@ -177,3 +177,18 @@ nav{position:fixed;z-index:5;left:14px;right:14px;bottom:calc(env(safe-area-inse
 .topo .bola[data-atualizar] svg{width:16px;height:16px}
 .bola.girando svg{animation:girar .9s linear infinite}
 @keyframes girar{to{transform:rotate(360deg)}}
+/* nova compra: valor e data lado a lado, divisão em balõezinhos */
+.par{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.par .campo{min-width:0;text-align:left}
+.par .campo input{width:100%;min-width:0;height:28px;padding:0;text-align:left;font-size:16px}
+.par .campo.valor input{font-size:20px;font-weight:600}
+.chips.dividir{gap:6px;align-items:center;margin-bottom:10px}
+.chips.dividir button{height:24px;padding:0 11px;font-size:12px}
+#nome-outro{width:96px;height:24px;border-radius:20px;background:var(--marrom);color:#fff;padding:0 11px;font-size:16px}
+#nome-outro::placeholder{color:#e8dfd3}
+.card.parte{padding:11px 14px;margin-bottom:6px}
+.parte input{width:110px;text-align:right;font-weight:600;font-size:16px}
+.devem{gap:10px;justify-content:flex-start}
+.devem>div{flex:1;min-width:0}
+.par .campo.valor{padding:10px 14px}
+.duas+.card{margin-top:10px}

@@ -22,6 +22,9 @@ const SHEET_APLIC = 'Aplicações';
 // palavra do nome da despesa -> categoria (editável direto na planilha)
 const SHEET_CAT = 'Categorias';
 const SHEET_PAG = 'Pagamentos';
+// compra dividida: uma linha por pessoa e por parcela
+const SHEET_DIV = 'Divisões';
+const COL_OBS = 15; // coluna O da aba Lançamentos
 const FIRST_ROW = 2;
 const LAST_ROW = 500; // as formulas da aba Lançamentos vão até a linha 500
 
@@ -69,6 +72,7 @@ function doPost(e) {
   if (body.action === 'list') return json_({ ok: true, data: Object.assign(lerTudo_(), { historico: lerHistorico_() }) });
   if (body.action === 'add') return json_(adicionar_(body.item));
   if (body.action === 'editar') return json_(comTrava_(() => editar_(body.item)));
+  if (body.action === 'receber') return json_(comTrava_(() => receber_(body.item)));
   if (body.action === 'pagar') return json_(comTrava_(() => pagar_(body.item)));
   if (body.action === 'saldo') return json_(comTrava_(() => salvarSaldo_(body.valor)));
   if (body.action === 'aplicacao') return json_(comTrava_(() => salvarAplicacao_(body.item)));
@@ -82,6 +86,11 @@ function adicionar_(item) {
   const desc = String((item && item.descricao) || '').trim();
   const data = item && item.data ? new Date(item.data + 'T12:00:00') : null;
   if (!desc || !isFinite(valor) || !data || isNaN(data)) return { ok: false, error: 'dados_invalidos' };
+  const partes = ((item && item.divisao) || []).map(p => ({ pessoa: texto_(p.pessoa, 30), valor: Math.round(Number(p.valor) * 100) / 100 }));
+  const deOutros = Math.round(partes.reduce((s, p) => s + p.valor, 0) * 100) / 100;
+  if (partes.length > 8 || partes.some(p => !p.pessoa || !(p.valor > 0)) || deOutros > valor + 0.001) return { ok: false, error: 'dados_invalidos' };
+  const minha = Math.round((valor - deOutros) * 100) / 100;
+  const obs = texto_(item.obs, 120);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -105,7 +114,10 @@ function adicionar_(item) {
       const aba = abaOuCria_(SHEET_OUTROS, ['Data', 'Descrição', 'Valor (R$)', 'Cartão', 'Pessoa']);
       const nova = aba.getLastRow() + 1;
       aba.getRange(nova, 1, 1, 5).setValues([[data, texto, valor, item.banco, resp]]);
-      if (!aVista_(item.banco)) lancarNaAba_(item.banco, texto, valor, item.data);
+      if (obs) aba.getRange(nova, 6).setValue(obs);
+      if (partes.length) dividir_(partes, desc, data, item.banco, 'O' + nova);
+      // na aba do mês entra só a minha parte
+      if (!aVista_(item.banco) && minha > 0) lancarNaAba_(item.banco, texto, minha, item.data);
       if (aVista_(item.banco)) descontarDoSaldo_(valor, item.data);
       else try { verificarTeto(); } catch (err) { console.error(err); }
       return { ok: true, linha: nova };
@@ -113,7 +125,12 @@ function adicionar_(item) {
     sh.getRange(row, 1, 1, 4).setValues([[data, texto, valor, 'Manual']]);
     // pessoa digitada no app substitui a fórmula da coluna G só nesta linha
     if (resp) sh.getRange(row, 7).setValue(resp);
-    lancarNaAba_('Nubank', texto, valor, item.data);
+    if (obs) {
+      if (sh.getMaxColumns() < COL_OBS) sh.insertColumnsAfter(sh.getMaxColumns(), COL_OBS - sh.getMaxColumns());
+      sh.getRange(row, COL_OBS).setValue(obs);
+    }
+    if (partes.length) dividir_(partes, desc, data, 'Nubank', 'L' + row);
+    if (minha > 0) lancarNaAba_('Nubank', texto, minha, item.data);
     SpreadsheetApp.flush();
     // a compra já foi gravada: falha no e-mail não pode virar erro no app
     try { verificarTeto(); } catch (err) { console.error(err); }
@@ -121,6 +138,64 @@ function adicionar_(item) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ---------- Compras divididas ---------- */
+
+/** Uma linha por pessoa em cada parcela; o mês é o da fatura (débito e Pix: o da compra). */
+function dividir_(partes, descricao, data, banco, ref) {
+  const aba = abaOuCria_(SHEET_DIV, ['Mês', 'Pessoa', 'Compra', 'Valor (R$)', 'Cartão', 'Compra em', 'Origem', 'Recebido em', 'Somado no saldo']);
+  const p = descricao.match(/\s*-?\s*(?:parcela\s*)?(\d+)\/(\d+)\s*$/i);
+  const nome = p ? descricao.slice(0, p.index) : descricao;
+  const de = p ? Number(p[1]) : 1, ate = p ? Math.min(Number(p[2]), 48) : 1;
+  const linhas = [];
+  for (let n = de; n <= ate; n++) {
+    const m = new Date(data.getFullYear(), data.getMonth() + (aVista_(banco) ? 0 : 1) + n - de, 1, 12);
+    const mes = m.getFullYear() + '-' + String(m.getMonth() + 1).padStart(2, '0');
+    partes.forEach(x => linhas.push(["'" + mes, x.pessoa, texto_(nome, 80) + (p ? ' ' + n + '/' + p[2] : ''), x.valor, banco, data, ref, '', '']));
+  }
+  aba.getRange(aba.getLastRow() + 1, 1, linhas.length, 9).setValues(linhas);
+}
+
+function lerDivisoes_(ss, fmt) {
+  const aba = ss.getSheetByName(SHEET_DIV);
+  if (!aba || aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, 8).getValues()
+    .map((r, i) => ({ linha: i + 2, mes: String(r[0]).replace(/^'/, ''), pessoa: String(r[1]), compra: String(r[2]), valor: Number(r[3]) || 0, banco: String(r[4]), data: fmt(r[5], 'yyyy-MM-dd'), recebido: r[7] !== '' }))
+    .filter(d => d.pessoa);
+}
+
+/** Marca ou desmarca o que a pessoa já pagou: o dinheiro entra no saldo, e sai se desmarcar. */
+function receber_(item) {
+  const ss = SpreadsheetApp.getActive();
+  const aba = ss.getSheetByName(SHEET_DIV);
+  const linha = Number(item && item.linha), recebido = !!(item && item.recebido);
+  if (!aba || !(linha >= 2 && linha <= aba.getLastRow())) return { ok: false, error: 'linha_mudou' };
+  const r = aba.getRange(linha, 1, 1, 9).getValues()[0];
+  if (String(r[1]) !== String(item.pessoa) || String(r[2]) !== String(item.compra)) return { ok: false, error: 'linha_mudou' };
+  if (recebido === (r[7] !== '')) return { ok: true };
+  const conta = ss.getSheetByName(SHEET_CONTA);
+  const saldo = conta && conta.getLastRow() >= 2 ? conta.getRange(2, 1, 1, 2).getValues()[0] : null;
+  const somar = v => conta.getRange(2, 1).setValue(Math.round((Number(saldo[0]) + v) * 100) / 100);
+  const valor = Number(r[3]) || 0;
+  if (recebido) {
+    if (saldo) somar(valor);
+    aba.getRange(linha, 8, 1, 2).setValues([[new Date(), saldo ? valor : 0]]);
+  } else {
+    // saldo digitado de novo depois do recebimento já está certo
+    if (saldo && Number(r[8]) && r[7] >= saldo[1]) somar(-Number(r[8]));
+    aba.getRange(linha, 8, 1, 2).setValues([['', '']]);
+  }
+  return { ok: true };
+}
+
+/** O que os outros devem de um cartão num mês: a fatura é paga inteira. */
+function partesDoCartao_(ss, mes, nome) {
+  if (!/^C\./i.test(nome)) return 0;
+  let banco = nome.replace(/^C\.\s*/i, '').trim().toLowerCase();
+  if (banco === 'mercado livre') banco = 'mercado pago';
+  const fmt = (d, p) => (d instanceof Date ? Utilities.formatDate(d, ss.getSpreadsheetTimeZone(), p) : '');
+  return lerDivisoes_(ss, fmt).filter(d => d.mes === mes && d.banco.toLowerCase() === banco).reduce((s, d) => s + d.valor, 0);
 }
 
 /**
@@ -190,11 +265,12 @@ function ajustarPagamento_(ss, mes, nome, valor) {
   const aba = ss.getSheetByName(SHEET_PAG);
   aba.getRange(registro.linha, 3).setValue(valor);
   if (!registro.descontado) return;
-  aba.getRange(registro.linha, 5).setValue(valor);
+  const sai = Math.round((valor + partesDoCartao_(ss, mes, nome)) * 100) / 100;
+  aba.getRange(registro.linha, 5).setValue(sai);
   const conta = ss.getSheetByName(SHEET_CONTA);
   if (!conta || conta.getLastRow() < 2) return;
   const saldo = conta.getRange(2, 1, 1, 2).getValues()[0];
-  if (registro.em >= saldo[1]) conta.getRange(2, 1).setValue(Math.round((Number(saldo[0]) + registro.descontado - valor) * 100) / 100);
+  if (registro.em >= saldo[1]) conta.getRange(2, 1).setValue(Math.round((Number(saldo[0]) + registro.descontado - sai) * 100) / 100);
 }
 
 /* ---------- Saldo e aplicações ---------- */
@@ -267,9 +343,10 @@ function pagar_(item) {
   } else if (pago && !registro && !jaPago) {
     // mês anterior ao do saldo informado já está considerado nele
     const desconta = saldo && saldo[1] instanceof Date && mes >= Utilities.formatDate(saldo[1], ss.getSpreadsheetTimeZone(), 'yyyy-MM');
-    if (desconta) somar(-valor);
+    const sai = Math.round((valor + partesDoCartao_(ss, mes, nome)) * 100) / 100;
+    if (desconta) somar(-sai);
     const aba = abaOuCria_(SHEET_PAG, ['Mês', 'Conta', 'Valor (R$)', 'Pago em', 'Descontado do saldo']);
-    aba.getRange(aba.getLastRow() + 1, 1, 1, 5).setValues([["'" + mes, texto_(nome, 80), valor, new Date(), desconta ? valor : 0]]);
+    aba.getRange(aba.getLastRow() + 1, 1, 1, 5).setValues([["'" + mes, texto_(nome, 80), valor, new Date(), desconta ? sai : 0]]);
   } else if (!pago && registro) {
     // se o saldo foi digitado de novo depois do pagamento, ele já está certo
     if (registro.descontado && saldo && registro.em >= saldo[1]) somar(registro.descontado);
@@ -336,13 +413,16 @@ function lerAplicacoes_(ss, fmt) {
 function lerTudo_() {
   const ss = SpreadsheetApp.getActive();
   const tz = ss.getSpreadsheetTimeZone();
-  const lanc = ss.getSheetByName(SHEET_LANC).getRange(FIRST_ROW, 1, LAST_ROW - FIRST_ROW + 1, 14).getValues();
+  const aLanc = ss.getSheetByName(SHEET_LANC);
+  const lanc = aLanc.getRange(FIRST_ROW, 1, LAST_ROW - FIRST_ROW + 1, Math.min(COL_OBS, aLanc.getMaxColumns())).getValues();
   const cfg = ss.getSheetByName(SHEET_CONFIG);
   const config = {
     teto: Number(cfg.getRange('B3').getValue()),
     amarelo: Number(cfg.getRange('B4').getValue()),
     vermelho: Number(cfg.getRange('B5').getValue()),
     responsaveis: cfg.getRange('A10:A13').getValues().map(r => r[0]).filter(String),
+    // nomes que aparecem em "Dividiu com alguém?"
+    divide: cfg.getRange('D10:D13').getValues().map(r => r[0]).filter(String),
   };
   const fmt = (d, p) => (d instanceof Date ? Utilities.formatDate(d, tz, p) : '');
   const itens = [];
@@ -363,21 +443,23 @@ function lerTudo_() {
       restantes: Number(r[11]) || 0,
       conferencia: r[12],
       valorContado: Number(r[13]) || 0,
+      obs: r[14] || '',
     });
   });
-  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), conta: lerConta_(ss, fmt), aplicacoes: lerAplicacoes_(ss, fmt), categorias: lerCategorias_(ss), pagamentos: lerPagamentos_(ss).map(r => [r.mes, r.nome]), hoje: fmt(new Date(), 'yyyy-MM-dd') };
+  return { config: config, itens: itens, outros: lerOutros_(ss, fmt), conta: lerConta_(ss, fmt), aplicacoes: lerAplicacoes_(ss, fmt), categorias: lerCategorias_(ss), divisoes: lerDivisoes_(ss, fmt), pagamentos: lerPagamentos_(ss).map(r => [r.mes, r.nome]), hoje: fmt(new Date(), 'yyyy-MM-dd') };
 }
 
 function lerOutros_(ss, fmt) {
   const aba = ss.getSheetByName(SHEET_OUTROS);
   if (!aba || aba.getLastRow() < 2) return [];
-  return aba.getRange(2, 1, aba.getLastRow() - 1, 5).getValues()
+  return aba.getRange(2, 1, aba.getLastRow() - 1, 6).getValues()
     .filter(r => r[0] instanceof Date && r[1] !== '')
     .map((r, i) => {
       const p = String(r[1]).match(/(\d+)\/(\d+)\s*$/);
       return {
         linha: i + 2, data: fmt(r[0], 'yyyy-MM-dd'), descricao: r[1], valor: Number(r[2]) || 0, banco: r[3],
         responsavel: r[4] || 'Eu',
+        obs: r[5] || '',
         // débito sai na hora; cartão é pago no mês seguinte
         fatura: fmt(new Date(r[0].getFullYear(), r[0].getMonth() + (aVista_(r[3]) ? 0 : 1), 1, 12), 'yyyy-MM'),
         parcelaAtual: p ? Number(p[1]) : null, totalParcelas: p ? Number(p[2]) : null,

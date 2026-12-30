@@ -146,6 +146,13 @@ function blocoParcelas() {
     vistas.map(x => `<div class="parcela"><div class="linha"><strong>${esc(semParcela(x.s.descricao))}</strong><span class="selo">${x.atual}/${x.s.totalParcelas}</span></div>${barra(x.atual / x.s.totalParcelas * 100)}<div class="linha peq"><span>${brl(x.s.valor)} por mês · ${esc(x.s.banco || 'Nubank')} · ${esc(x.s.responsavel)}</span><span>${x.resta ? 'faltam ' + x.resta : 'última'}</span></div></div>`).join(''));
 }
 
+const divisoes = () => dados.divisoes || [];
+/** Linha que tira do mês o que é dos outros num cartão (ou no débito e Pix). */
+function parteDosOutros(m, b) {
+  const v = soma(divisoes().filter(d => d.mes === m && d.banco === b), d => d.valor);
+  return v ? [{ nome: 'Parte de outras pessoas', valor: -v, parcela: '' }] : [];
+}
+
 /** Mês sem aba: contas fixas repetidas, parcelas que faltam e assinaturas do último mês com aba. */
 function estimativa(m) {
   const base = (dados.historico || []).filter(h => h.mes < m).pop();
@@ -156,7 +163,7 @@ function estimativa(m) {
     const fixos = !base ? [] : base.despesas.filter(d => linhaDoCartao(d, b)).flatMap(d => d.itens || (nu ? base.nubank : []))
       .filter(x => /recorr/i.test(x.parcela) || /anuidade/i.test(x.nome))
       .filter(x => !lancado.some(l => Math.abs(l.valor - x.valor) < 0.005));
-    const itens = lancado.concat(parcelas, fixos.map(x => ({ nome: x.nome, valor: x.valor, parcela: x.parcela })));
+    const itens = lancado.concat(parcelas, fixos.map(x => ({ nome: x.nome, valor: x.valor, parcela: x.parcela })), parteDosOutros(m, b));
     return { nome: 'C. ' + b, banco: b, grupo: 'Variáveis', valor: soma(itens, i => i.valor), itens };
   }).filter(c => c.itens.length);
   return fixasPrevistas(m).concat(cartoes);
@@ -171,8 +178,11 @@ function previsao() {
     const contas = h ? h.despesas : estimativa(mes);
     // o que já foi pago já saiu do saldo; no mês atual o salário já entrou
     const base = (dados.historico || []).filter(x => x.mes <= mes).pop();
-    const entrada = i && base ? base.totalReceitas : 0;
-    const saida = !i ? soma(contas.filter(d => !aVista(d.nome) && !estaPago(mes, d)), d => d.valor)
+    // no mês atual, entra o que ainda me devem; a fatura em aberto sai inteira, com a parte dos outros
+    const devem = i ? [] : divisoes().filter(d => !d.recebido && d.mes <= mes);
+    const doCartao = i ? 0 : soma(contas.filter(d => /^C\./i.test(d.nome) && !estaPago(mes, d)), c => soma(divisoes().filter(d => d.mes === mes && !aVista(d.banco) && linhaDoCartao(c, d.banco === 'Mercado Pago' && /livre/i.test(c.nome) ? 'Mercado Livre' : d.banco)), d => d.valor));
+    const entrada = i && base ? base.totalReceitas : soma(devem, d => d.valor);
+    const saida = !i ? doCartao + soma(contas.filter(d => !aVista(d.nome) && !estaPago(mes, d)), d => d.valor)
       : (h ? h.totalDespesas : soma(contas, d => d.valor)) - soma(contas.filter(d => estaPago(mes, d)), d => d.valor);
     caixa = Math.round((inicio + entrada - saida) * 100) / 100;
     return { mes, inicio, entrada, saida, fim: caixa, aba: !!h };
@@ -245,7 +255,7 @@ async function pagar(nome, linha) {
 const topo = (titulo, extra) => `<div class="topo"><h2>${titulo}</h2>${extra || ''}</div>`;
 const barra = (p, cor, marcas) => `<div class="barra"><i style="width:${Math.max(0, Math.min(100, p))}%;background:${cor || 'var(--marrom)'}"></i>${marcas ? marcas.map(m => `<b style="left:${m}%"></b>`).join('') : ''}</div>`;
 const corCategoria = c => { let n = 0; for (const x of String(c)) n += x.charCodeAt(0); return CORES[n % CORES.length]; };
-const linhaItem = i => `<div class="card item"><em style="background:${corCategoria(i.categoria)}"></em><div><strong>${esc(i.descricao)}</strong><div class="peq">${diaMes(i.data)} · ${esc(i.categoria)} · ${esc(i.responsavel)}${i.conferencia === 'Conferido' ? ' · conferida' : ''}</div></div><span>${brl(i.valor)}</span></div>`;
+const linhaItem = i => `<div class="card item"><em style="background:${corCategoria(i.categoria)}"></em><div><strong>${esc(i.descricao)}</strong><div class="peq">${diaMes(i.data)} · ${esc(i.categoria)} · ${esc(i.responsavel)}${i.obs ? ' · ' + esc(i.obs) : ''}${i.conferencia === 'Conferido' ? ' · conferida' : ''}</div></div><span>${brl(i.valor)}</span></div>`;
 // na planilha o cartão se chama "C. Nubank"; na tela, "Cartão Nubank"
 const nomeTela = n => String(n).replace(/^C\.\s*/i, 'Cartão ');
 // dois toques abrem o ajuste: só vale para o que tem linha na aba do mês
@@ -301,6 +311,28 @@ function telaAvisos() {
   scrollTo(0, 0);
 }
 
+/* ---------- O que me devem ---------- */
+const recebidos = {}; // o que acabou de ser tocado e ainda está indo para a planilha
+const jaRecebido = d => recebidos[d.linha] ?? d.recebido;
+function cartaoDevem() {
+  const f = aberta(), l = divisoes().filter(d => d.mes <= f && (!jaRecebido(d) || d.mes >= hojeLocal().slice(0, 7)));
+  if (!l.length) return '';
+  return `<div class="card"><div class="linha cabeca"><span class="peq">Me devem</span><strong>${brl(soma(l.filter(d => !jaRecebido(d)), d => d.valor))}</strong></div>${l.sort((a, b) => jaRecebido(a) - jaRecebido(b) || a.mes.localeCompare(b.mes)).map(d => `<div class="linha sub devem"><button type="button" class="marca${jaRecebido(d) ? ' on' : ''}" style="--cor:var(--marrom)" data-receber="${d.linha}" aria-pressed="${jaRecebido(d)}" aria-label="${esc(d.pessoa)}: ${jaRecebido(d) ? 'pagou' : 'em aberto'}"></button><div><strong>${esc(d.pessoa)}</strong><div class="peq">${esc(d.compra)} · ${nomeMes(d.mes)}</div></div><span>${brl(d.valor)}</span></div>`).join('')}</div>`;
+}
+async function receber(linha) {
+  const d = divisoes().find(x => x.linha === linha);
+  if (!d) return;
+  const recebido = !jaRecebido(d);
+  recebidos[linha] = recebido; versao++; aviso = ''; erro = '';
+  desenhar();
+  try {
+    await api('receber', { item: { linha, pessoa: d.pessoa, compra: d.compra, recebido } });
+    dados = await api('list'); guardar('dados', dados);
+  } catch (e) { erro = e.message; }
+  delete recebidos[linha];
+  if (!nav.hidden) desenhar();
+}
+
 /* ---------- Telas ---------- */
 const TELAS = {
   inicio() {
@@ -315,6 +347,7 @@ const TELAS = {
        <div class="linha peq"><span>${Math.round(s.uso * 100)}% do teto de ${brl(c.teto)}</span><span>${gasto <= c.teto ? 'restam ' + brl(c.teto - gasto) : 'passou ' + brl(gasto - c.teto)}</span></div></div>
        <div class="duas"><div class="card"><div class="peq">Previsão das faturas</div><div class="medio">${brl(projecao(f) + gasto - total(f))}</div><div class="peq">no ritmo atual</div></div>
        <div class="card"><div class="peq">Parcelado em ${nomeMes(prox)}</div><div class="medio">${brl(soma(jaProx, v => v))}</div><div class="peq">${jaProx.length} parcela(s)</div></div></div>
+       ${cartaoDevem()}
        <div class="linha titulo"><h3>Últimas compras</h3><details class="opcao tipo"><summary class="funil" aria-label="Filtrar por forma de pagamento">${svg('funil')}${tipo === 'Todas' ? '' : '<b class="num">1</b>'}</summary><div>${['Todas', 'Débito', 'Crédito', 'Pix'].map(o => `<button type="button" class="${o === tipo ? 'on' : ''}" data-tipo="${o}">${o}</button>`).join('')}</div></details></div>` +
       lista(dados.itens.concat(outros().map(i => ({ ...i, categoria: categoriaDe(i.descricao) })))
         .filter(i => tipo === 'Todas' || (tipo === 'Crédito' ? !aVista(i.banco) : i.banco === tipo))
@@ -336,7 +369,8 @@ const TELAS = {
     const futuras = previstas(mesCaixa, outros()).map(i => ({ ...i, descricao: semParcela(i.descricao) + ' (parcela)' }));
     const cartoes = BANCOS.map(b => {
       const l = b === 'Nubank' ? lancado : doMes.concat(futuras).filter(i => i.banco === b);
-      return { nome: aVista(b) ? b : 'C. ' + b, banco: b, grupo: 'Variáveis', valor: soma(l, i => (b === 'Nubank' ? i.valorContado : i.valor)), itens: l.map(simples) };
+      const meus = parteDosOutros(mesCaixa, b);
+      return { nome: aVista(b) ? b : 'C. ' + b, banco: b, grupo: 'Variáveis', valor: soma(l, i => (b === 'Nubank' ? i.valorContado : i.valor)) + soma(meus, x => x.valor), itens: l.map(simples).concat(meus) };
     }).filter(c => c.itens.length);
     const linhas = h ? h.despesas : estimativa(mesCaixa).concat(cartoes.filter(c => aVista(c.banco)));
     // débito sai na hora da compra, então já nasce pago
@@ -432,21 +466,44 @@ function escolhaBanco(banco) {
 }
 function telaLancar() {
   nav.hidden = true;
-  let banco = 'Nubank';
+  let banco = 'Débito';
+  const nomesDivide = dados.config.divide && dados.config.divide.length ? dados.config.divide : (dados.config.responsaveis || []).filter(n => n !== 'Eu');
+  // quem está dividindo; valor null = parte igual
+  const partes = new Map();
+  let outro = false;
   tela.innerHTML = topo('Nova compra', '<button class="bola" data-voltar aria-label="Fechar">✕</button>') +
     `<form id="f" novalidate>
-     <label class="campo valor"><span class="peq">Valor</span><input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+     <div class="par"><label class="campo valor"><span class="peq">Valor</span><input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+     <label class="campo"><span class="peq">Data</span><input name="data" type="date" value="${hojeLocal()}"></label></div>
      <label class="campo"><span class="peq">Descrição</span><input name="descricao" maxlength="80" autocomplete="off"></label>
      <div class="chips sugestoes" id="sugestoes" hidden></div>
-     <label class="campo"><span class="peq">Data</span><input name="data" type="date" value="${hojeLocal()}"></label>
      <label class="campo" id="parc"><span class="peq">Parcelas (o valor acima é o de cada parcela)</span><select name="parcelas">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${i ? i + 1 + ' vezes' : 'À vista'}</option>`).join('')}</select></label>
      <h3>Como pagou?</h3><div id="banco">${escolhaBanco(banco)}</div>
-     <label class="campo"><span class="peq">De quem é? (em branco, é seu)</span><input name="pessoa" maxlength="30" autocomplete="off"></label>
+     <h3>Dividiu com alguém?</h3><div class="chips dividir">${nomesDivide.map(n => `<button type="button" data-divide="${esc(n)}">${esc(n)}</button>`).join('')}<button type="button" id="outro">Outro</button><input id="nome-outro" maxlength="30" placeholder="nome" autocomplete="off" hidden></div>
+     <div id="partes"></div>
+     <label class="campo"><span class="peq">Observação</span><input name="obs" maxlength="120" autocomplete="off"></label>
      <div class="card linha" id="previa"><span class="peq">Depois desta compra</span><strong id="depois"></strong></div>
      <div class="aviso erro" id="msg" hidden></div>
      <button class="botao">Salvar compra</button></form>`;
   const f = $('#f');
   const numero = () => { const t = f.valor.value.trim().replace(/[R$\s]/g, ''); return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
+  const centavos = v => Math.round(v * 100) / 100;
+  const nomeOutro = () => (outro ? $('#nome-outro').value.trim() : '');
+  const quem = () => [...partes.keys()].concat(nomeOutro() && !partes.has(nomeOutro()) ? [''] : []);
+  /** Parte de cada um: igual por padrão, ou o que foi digitado. O que sobra é meu. */
+  const contas = () => {
+    const v = numero() || 0, l = quem(), igual = Math.floor(v * 100 / (l.length + 1)) / 100;
+    const outros_ = l.map(k => ({ chave: k, pessoa: k || nomeOutro(), valor: partes.get(k) ?? igual, digitado: partes.get(k) }));
+    return { outros: outros_, minha: centavos(v - soma(outros_, x => x.valor)) };
+  };
+  let digitadoOutro = null;
+  const desenharPartes = () => {
+    const c = contas();
+    $('#partes').innerHTML = !c.outros.length ? '' : `<div class="card linha parte"><span class="peq">Minha parte</span><strong id="minha">${brl(c.minha)}</strong></div>` +
+      c.outros.map(x => { const d = x.chave ? x.digitado : digitadoOutro; return `<label class="card linha parte"><span class="peq">${esc(x.pessoa)} me deve</span><input data-parte="${esc(x.chave)}" inputmode="decimal" autocomplete="off" value="${paraCampo(d ?? x.valor)}"></label>`; }).join('');
+  };
+  const valorParte = x => (x.chave ? x.valor : digitadoOutro ?? x.valor);
+  const minhaParte = () => { const c = contas(); return centavos((numero() || 0) - soma(c.outros, valorParte)); };
   const previa = () => {
     const fat = faturaDe(f.data.value || hojeLocal()), v = numero() || 0;
     const debito = aVista(banco);
@@ -468,7 +525,24 @@ function telaLancar() {
     const b = e.target.closest('[data-nome]'); if (!b) return;
     f.descricao.value = b.dataset.nome; $('#msg').hidden = true; sugerir();
   };
-  f.oninput = () => { $('#msg').hidden = true; sugerir(); previa(); };
+  f.oninput = e => {
+    $('#msg').hidden = true;
+    const k = e.target.dataset.parte;
+    if (k !== undefined) {
+      const v = emNumero(e.target.value), novo = isFinite(v) ? v : null;
+      if (k) partes.set(k, novo); else digitadoOutro = novo;
+      $('#minha').textContent = brl(minhaParte());
+    } else if (e.target.name === 'valor' || e.target.id === 'nome-outro') desenharPartes();
+    sugerir(); previa();
+  };
+  $('.dividir').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'outro') { outro = true; b.hidden = true; const i = $('#nome-outro'); i.hidden = false; i.focus(); }
+    else { const n = b.dataset.divide; if (partes.has(n)) partes.delete(n); else partes.set(n, null); b.classList.toggle('on', partes.has(n)); }
+    desenharPartes();
+  };
+  // apagar o nome e sair do campo volta o botão "Outro"
+  $('#nome-outro').onblur = () => { if (nomeOutro()) return; outro = false; digitadoOutro = null; $('#nome-outro').hidden = true; $('#outro').hidden = false; desenharPartes(); };
   $('#banco').onclick = e => {
     const b = e.target.closest('[data-banco]'); if (!b) return;
     banco = b.dataset.banco; $('#banco').innerHTML = escolhaBanco(banco); previa();
@@ -480,9 +554,12 @@ function telaLancar() {
     if (!(valor > 0)) return falha('Digite o valor da compra.');
     if (!desc) return falha('Digite uma descrição.');
     if (!f.data.value) return falha('Escolha a data.');
+    const divisao = contas().outros.map(x => ({ pessoa: x.pessoa, valor: centavos(valorParte(x)) }));
+    if (divisao.some(x => !(x.valor > 0))) return falha('A parte de cada pessoa precisa ser maior que zero.');
+    if (minhaParte() < 0) return falha('As partes somam mais que o valor da compra.');
     const b = f.querySelector('.botao'); b.disabled = true; b.textContent = 'Salvando...';
     try {
-      await api('add', { item: { data: f.data.value, descricao: n > 1 ? `${desc} - Parcela 1/${n}` : desc, valor, banco, responsavel: f.pessoa.value.trim() } });
+      await api('add', { item: { data: f.data.value, descricao: n > 1 ? `${desc} - Parcela 1/${n}` : desc, valor, banco, divisao, obs: f.obs.value.trim(), responsavel: divisao.length === 1 && !minhaParte() ? divisao[0].pessoa : '' } });
     } catch (err) {
       b.disabled = false; b.textContent = 'Salvar compra';
       return falha(`${err.message} Antes de tentar de novo, confira em Despesas se a compra já entrou.`);
@@ -663,6 +740,7 @@ document.addEventListener('click', e => {
   else if (d.mes) { mes = d.mes; desenhar(); }
   else if (d.caixa) { mesCaixa = d.caixa; desenhar(); }
   else if (d.pagar !== undefined) { e.preventDefault(); pagar(d.pagar, Number(d.linha)); }
+  else if (d.receber) receber(Number(d.receber));
   else if (d.op) { filtro[d.op] = d.valor; desenhar(); }
   else if ('funil' in d) {
     const parc = d.funil === 'parc', aberto = parc ? (filtrosParc = !filtrosParc) : (filtrosAbertos = !filtrosAbertos);
